@@ -5,8 +5,19 @@ signal cheat_access_changed(has_access: bool)
 signal bot_detector_changed(enabled: bool)
 signal orbs_synced(orbs_list: Array)
 signal orb_moved(orb_data: Dictionary)
+signal notice_received(message: String)
+signal frozen_changed(frozen: bool)
 
 var has_bot_detector: bool = false
+
+# True while the server has frozen this player (admin freeze, challenge done, or respawn after admin kill)
+var my_frozen: bool = false
+
+# On web builds all networking goes through window.GameNet (public/game-net.js),
+# a readable JS file students can inspect in DevTools. Desktop/editor runs fall back to WebSocketPeer.
+var use_js_net: bool = false
+var _js_net = null          # JavaScriptObject for window.GameNet
+var _js_on_message = null   # JS callback; must stay referenced or it gets garbage collected
 
 var socket := WebSocketPeer.new()
 var server_url := "ws://127.0.0.1:3000"
@@ -34,6 +45,16 @@ var players_state := {}
 var initial_orbs: Array = []
 
 func _ready() -> void:
+	# Web build: hand networking to game-net.js if the page loaded it
+	if OS.has_feature("web"):
+		_js_net = JavaScriptBridge.get_interface("GameNet")
+		if _js_net:
+			use_js_net = true
+			_js_on_message = JavaScriptBridge.create_callback(_on_js_message)
+			_js_net.start(_js_on_message)
+			return
+		push_warning("[Network] game-net.js not found, falling back to WebSocketPeer")
+
 	# Automatically match browser protocol (ws vs wss) and host on Web exports
 	if OS.has_feature("web"):
 		var protocol: String = str(JavaScriptBridge.eval("window.location.protocol === 'https:' ? 'wss://' : 'ws://'"))
@@ -45,7 +66,18 @@ func _ready() -> void:
 	socket.outbound_buffer_size = 65536 * 4
 	socket.connect_to_url(server_url)
 
+func _on_js_message(args: Array) -> void:
+	if args.size() > 0:
+		_parse_message(str(args[0]))
+
 func _process(_delta: float) -> void:
+	if use_js_net:
+		var connected: bool = _js_net.isConnected() == true
+		if connected != is_server_connected:
+			is_server_connected = connected
+			print("[Network] Connected to Node.js backend!" if connected else "[Network] Disconnected from backend. Reconnecting...")
+		return
+
 	socket.poll()
 	var state := socket.get_ready_state()
 
@@ -74,8 +106,27 @@ func _process(_delta: float) -> void:
 			socket.connect_to_url(server_url)
 
 func send_data(payload: Dictionary) -> void:
+	if use_js_net:
+		_send_via_js(payload)
+		return
 	if socket.get_ready_state() == WebSocketPeer.STATE_OPEN:
 		socket.send_text(JSON.stringify(payload))
+
+# Maps each message type to its named function in game-net.js
+func _send_via_js(p: Dictionary) -> void:
+	match str(p.get("type", "")):
+		"update":
+			_js_net.sendPositionUpdate(p.get("x", 0.0), p.get("y", 0.0), p.get("score", 0))
+		"respawn":
+			_js_net.sendRespawn(p.get("x", 0.0), p.get("y", 0.0))
+		"eat_orb":
+			_js_net.sendOrbEaten(p.get("orb_id", -1), p.get("amount", 1))
+		"player_eaten":
+			_js_net.sendPlayerEaten(str(p.get("victim_id", "")))
+		"got_eaten":
+			_js_net.sendGotEaten(str(p.get("eater_id", "")))
+		_:
+			push_warning("[Network] No GameNet function for message type: " + str(p.get("type", "")))
 
 func _parse_message(raw_json: String) -> void:
 	var json := JSON.new()
@@ -125,6 +176,11 @@ func _parse_message(raw_json: String) -> void:
 
 				if data.has("players"):
 					players_state = data["players"]
+					var me = players_state.get(my_player_id)
+					var now_frozen: bool = me is Dictionary and me.get("frozen", false) == true
+					if now_frozen != my_frozen:
+						my_frozen = now_frozen
+						frozen_changed.emit(my_frozen)
 
 			"orb_moved":
 				if data.has("orb"):
@@ -143,3 +199,10 @@ func _parse_message(raw_json: String) -> void:
 
 			"alert":
 				print("[SERVER ALERT] ", data["message"])
+
+			"notice":
+				# Big on-screen message from the server/admin (empty string clears it)
+				notice_received.emit(str(data.get("message", "")))
+
+			"challenge_complete":
+				print("[Network] Challenge ", data.get("challenge", 1), " complete! Place: ", data.get("place", "?"))

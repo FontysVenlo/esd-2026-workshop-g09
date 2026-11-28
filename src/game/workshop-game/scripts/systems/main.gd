@@ -11,12 +11,17 @@ extends Node2D
 @onready var exp_container: Node2D = %ExpContainer
 
 var remote_players: Dictionary = {}
+var notice_label: Label
+var _last_notice: String = ""
 var synced_orbs: Dictionary = {}
 
 func _ready() -> void:
 	randomize()
 	NetworkManager.orbs_synced.connect(_on_orbs_synced)
 	NetworkManager.orb_moved.connect(_on_orb_moved)
+	NetworkManager.notice_received.connect(_on_notice_received)
+	NetworkManager.frozen_changed.connect(_on_frozen_changed)
+	_create_notice_overlay()
 
 	var local_player := get_node_or_null("Player")
 	if local_player and local_player.get("offline_mode"):
@@ -121,6 +126,39 @@ func spawn_single_exp() -> void:
 		exp_container.add_child(exp_orb)
 	else:
 		add_child(exp_orb)
+
+# --- SERVER / ADMIN NOTICE OVERLAY ---
+func _create_notice_overlay() -> void:
+	var ui := get_node_or_null("UI")
+	if not ui:
+		return
+	notice_label = Label.new()
+	ui.add_child(notice_label)
+	notice_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	notice_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	notice_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	notice_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	notice_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	notice_label.add_theme_font_size_override("font_size", 40)
+	notice_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	notice_label.add_theme_constant_override("outline_size", 12)
+	notice_label.visible = false
+
+func _on_notice_received(message: String) -> void:
+	_last_notice = message
+	_refresh_notice()
+
+func _on_frozen_changed(_frozen: bool) -> void:
+	_refresh_notice()
+
+func _refresh_notice() -> void:
+	if not notice_label:
+		return
+	var text := _last_notice
+	if text.is_empty() and NetworkManager.my_frozen:
+		text = "FROZEN"
+	notice_label.text = text
+	notice_label.visible = not text.is_empty()
 
 func update_score_hud(new_score: int) -> void:
 	if score_label:

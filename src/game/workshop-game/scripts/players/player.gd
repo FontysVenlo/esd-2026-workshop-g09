@@ -13,6 +13,16 @@ var last_js_score: int = 0
 
 var player_id: String = ""
 var score: int = 0
+var is_frozen: bool = false  # Set from the server snapshot
+
+# Position updates go out at a fixed rate (matching the server's 20 Hz tick), only when something
+# changed, plus a 1 s heartbeat. Sending every physics frame (60 Hz) flooded the network log.
+const UPDATE_SEND_INTERVAL: float = 0.05
+const UPDATE_HEARTBEAT_MS: int = 1000
+var _send_timer: float = 0.0
+var _last_sent_pos: Vector2 = Vector2.INF
+var _last_sent_score: int = -1
+var _last_sent_ms: int = 0
 
 func _ready() -> void:
 	if is_local_player:
@@ -156,6 +166,11 @@ func _physics_process(_delta: float) -> void:
 		if Input.is_key_pressed(KEY_O):
 			add_score(-10)
 
+	# --- ADMIN FREEZE: stand still and stop sending while the server has us frozen ---
+	if not offline_mode and NetworkManager.my_frozen:
+		velocity = Vector2.ZERO
+		return
+
 # --- LOCAL MOVEMENT & CLIENT-SIDE PREDICTION ---
 	var dir := get_local_mouse_position()
 	if CheatManager.auto_collect_enabled:
@@ -186,19 +201,27 @@ func _physics_process(_delta: float) -> void:
 		print("[Bounds] Out of arena bounds! Respawning...")
 		respawn()
 
-	# Transmit current position (or desired destination if prediction is off)
-	if not offline_mode and NetworkManager.is_server_connected:
+	# Transmit current position (or desired destination if prediction is off) at UPDATE_SEND_INTERVAL
+	_send_timer += _delta
+	if not offline_mode and NetworkManager.is_server_connected and _send_timer >= UPDATE_SEND_INTERVAL:
+		_send_timer = 0.0
 		var send_pos := global_position
 		if not use_prediction:
 			# Send actual mouse destination so you actually travel across the map after the lag delay
 			send_pos = get_global_mouse_position()
 
-		NetworkManager.send_data({
-			"type": "update",
-			"x": send_pos.x,
-			"y": send_pos.y,
-			"score": score
-		})
+		var now_ms := Time.get_ticks_msec()
+		var changed := send_pos.distance_to(_last_sent_pos) > 0.5 or score != _last_sent_score
+		if changed or now_ms - _last_sent_ms >= UPDATE_HEARTBEAT_MS:
+			_last_sent_pos = send_pos
+			_last_sent_score = score
+			_last_sent_ms = now_ms
+			NetworkManager.send_data({
+				"type": "update",
+				"x": send_pos.x,
+				"y": send_pos.y,
+				"score": score
+			})
 
 func update_from_server(data: Dictionary) -> void:
 	if offline_mode:
@@ -220,7 +243,15 @@ func update_from_server(data: Dictionary) -> void:
 			
 		if data.has("score"):
 			set_score(int(data.score))
+
+		is_frozen = data.get("frozen", false) == true
+		modulate.a = 0.45 if is_frozen else 1.0
 		return
+
+	# 1b. Frozen by the server: pin the local player to the server position
+	is_frozen = data.get("frozen", false) == true
+	if is_frozen and data.has("x") and data.has("y"):
+		global_position = Vector2(data.x, data.y)
 
 	# 2. Local player updates position from server ONLY when Client-Side Prediction is OFF
 	if not use_pred and data.has("x") and data.has("y"):
@@ -325,6 +356,10 @@ func _on_eat_area_body_entered(body: Node) -> void:
 
 	# Only calculate eating logic from the local player's perspective
 	if not is_local_player:
+		return
+
+	# Frozen players can neither eat nor be eaten
+	if is_frozen or body.get("is_frozen") == true:
 		return
 
 	if body is CharacterBody2D and "score" in body:

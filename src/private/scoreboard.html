@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Workshop Scoreboard</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { font-family: Arial, sans-serif; background: #121212; color: #fff; margin: 0; padding: 20px; }
+        a { color: #4CAF50; }
+        h1 { margin: 0 0 4px; font-size: 28px; }
+        .top { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; flex-wrap: wrap; margin-bottom: 16px; }
+        .stats { display: flex; gap: 12px; }
+        .stat { background: #1e1e1e; border-radius: 8px; padding: 10px 16px; min-width: 120px; }
+        .stat .label { font-size: 12px; color: #aaa; text-transform: uppercase; letter-spacing: .05em; }
+        .stat .value { font-size: 28px; font-weight: bold; }
+        .card { background: #1e1e1e; padding: 16px; border-radius: 8px; margin-bottom: 16px; }
+        .card h2 { color: #4CAF50; margin: 0 0 12px; font-size: 18px; }
+        .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+        label { font-size: 14px; color: #ccc; }
+        input, select { background: #2a2a2a; color: #fff; border: 1px solid #444; border-radius: 6px; padding: 6px 8px; font-size: 14px; }
+        input[type=number] { width: 110px; }
+        button { background: #2f2f2f; color: #fff; border: 1px solid #555; border-radius: 6px; padding: 6px 12px; font-size: 14px; cursor: pointer; }
+        button:hover { background: #3a3a3a; }
+        button.go { background: #2e7d32; border-color: #4CAF50; }
+        button.danger { background: #8e2424; border-color: #c62828; }
+        button.warn { background: #7a5a00; border-color: #c79100; }
+        button.small { padding: 3px 8px; font-size: 13px; }
+        .countdown { font-size: 40px; font-weight: bold; font-variant-numeric: tabular-nums; }
+        .countdown.idle { color: #777; }
+        .countdown.low { color: #ff5252; }
+        table { width: 100%; border-collapse: collapse; font-size: 20px; }
+        th { text-align: left; color: #aaa; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; padding: 8px 10px; border-bottom: 1px solid #333; }
+        td { padding: 8px 10px; border-bottom: 1px solid #262626; font-variant-numeric: tabular-nums; }
+        td.num, th.num { text-align: right; }
+        tr.completed td { background: #1b3320; }
+        tr.frozen td.code { color: #64b5f6; }
+        .code { font-weight: bold; font-family: monospace; font-size: 22px; }
+        .badge { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 10px; margin-left: 6px; vertical-align: middle; }
+        .badge.frozen { background: #0d47a1; color: #bbdefb; }
+        .badge.done { background: #1b5e20; color: #c8e6c9; }
+        .badge.killed { background: #4a148c; color: #e1bee7; }
+        .actions { white-space: nowrap; }
+        .finishers { margin: 8px 0 0; padding-left: 20px; }
+        .muted { color: #888; font-size: 14px; }
+        .error { color: #ff8a80; font-size: 14px; }
+        body.present .admin-only { display: none !important; }
+    </style>
+</head>
+<body>
+
+<div class="top">
+    <div>
+        <h1>Workshop scoreboard</h1>
+        <div class="muted admin-only"><a href="/admin.html">Admin switchboard</a> · <span id="authority"></span> · <span id="conn"></span></div>
+    </div>
+    <div class="stats">
+        <div class="stat"><div class="label">Players</div><div class="value" id="playerCount">0</div></div>
+        <div class="stat"><div class="label">Challenge 1</div><div class="countdown idle" id="countdown">--:--</div></div>
+    </div>
+</div>
+
+<div class="card">
+    <h2>Challenge 1: reach <span id="targetLabel">9999</span> orbs</h2>
+    <div class="row admin-only">
+        <label>Target <input type="number" id="target" value="9999" min="1"></label>
+        <label>Time (s) <input type="number" id="duration" value="300" min="10"></label>
+        <label>Orb counting
+            <select id="orbCountMode">
+                <option value="amount">Trust "amount" field (one forged packet works)</option>
+                <option value="count">Count each eat_orb as 1 (needs a flood)</option>
+            </select>
+        </label>
+        <label>Completes when
+            <select id="match">
+                <option value="atLeast">orbs &ge; target</option>
+                <option value="exact">orbs = target exactly</option>
+            </select>
+        </label>
+        <button class="go" onclick="startChallenge()">Start challenge</button>
+        <button onclick="api('/api/challenge/stop')">Stop</button>
+    </div>
+    <div id="finishersBox"></div>
+</div>
+
+<div class="card admin-only">
+    <h2>All players</h2>
+    <div class="row">
+        <button class="danger" onclick="allAction('kill')">Kill all</button>
+        <button class="warn" onclick="allAction('freeze')">Freeze all</button>
+        <button onclick="allAction('unfreeze')">Unfreeze all</button>
+        <button onclick="allAction('reset')">Reset all to default</button>
+        <span style="flex:1"></span>
+        <label><input type="checkbox" id="present" onchange="document.body.classList.toggle('present', this.checked)"> Projector mode (hide controls)</label>
+    </div>
+    <div id="error" class="error"></div>
+</div>
+
+<div class="card">
+    <table>
+        <thead>
+            <tr>
+                <th class="num">#</th>
+                <th>Player</th>
+                <th class="num">Kills</th>
+                <th class="num">Orbs</th>
+                <th class="num">Score</th>
+                <th class="num">Deaths</th>
+                <th class="admin-only">Actions</th>
+            </tr>
+        </thead>
+        <tbody id="rows">
+            <tr><td colspan="7" class="muted">Waiting for players…</td></tr>
+        </tbody>
+    </table>
+</div>
+
+<label class="muted" style="display:block;margin-top:-8px">
+    <input type="checkbox" id="presentBottom" onchange="document.getElementById('present').checked = this.checked; document.body.classList.toggle('present', this.checked)">
+    Projector mode
+</label>
+
+<script>
+let latest = null;
+let clockOffset = 0; // serverTime - localTime
+
+function esc(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+async function api(url, body) {
+    try {
+        const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body || {})
+        });
+        if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+        document.getElementById('error').textContent = '';
+        refresh();
+    } catch (e) {
+        document.getElementById('error').textContent = 'Request failed: ' + e.message;
+    }
+}
+
+function allAction(action) {
+    const labels = { kill: 'Kill', freeze: 'Freeze', unfreeze: 'Unfreeze', reset: 'Reset (all stats to 0)' };
+    if (action === 'unfreeze' || confirm(`${labels[action]} ALL players?`)) {
+        api(`/api/players/all/${action}`);
+    }
+}
+
+function playerAction(id, action) {
+    api(`/api/players/${encodeURIComponent(id)}/${action}`);
+}
+
+function startChallenge() {
+    api('/api/challenge/start', {
+        target: Number(document.getElementById('target').value),
+        durationSec: Number(document.getElementById('duration').value),
+        orbCountMode: document.getElementById('orbCountMode').value,
+        match: document.getElementById('match').value
+    });
+}
+
+function fmtTime(ms) {
+    const s = Math.max(0, Math.ceil(ms / 1000));
+    return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function statusBadge(p) {
+    let html = '';
+    if (p.completed) html += '<span class="badge done">challenge done</span>';
+    if (p.frozen) {
+        if (p.frozenReason === 'killed') html += '<span class="badge killed">respawning</span>';
+        else html += '<span class="badge frozen">frozen</span>';
+    }
+    return html;
+}
+
+function render(data) {
+    document.getElementById('playerCount').textContent = data.playerCount;
+    document.getElementById('authority').textContent = `Authority: ${data.authority}`;
+
+    const c = data.challenge;
+    document.getElementById('targetLabel').textContent = c.target;
+
+    const rows = data.players.map((p, i) => {
+        const cls = [p.completed ? 'completed' : '', p.frozen ? 'frozen' : ''].join(' ');
+        const freezeBtn = p.frozen && p.frozenReason !== 'killed'
+            ? `<button class="small" onclick="playerAction('${esc(p.id)}','unfreeze')">Unfreeze</button>`
+            : `<button class="small warn" onclick="playerAction('${esc(p.id)}','freeze')">Freeze</button>`;
+        return `<tr class="${cls}">
+            <td class="num">${i + 1}</td>
+            <td><span class="code">${esc(p.code)}</span>${statusBadge(p)}</td>
+            <td class="num">${p.kills}</td>
+            <td class="num">${p.orbs}</td>
+            <td class="num">${esc(p.score)}</td>
+            <td class="num">${p.deaths}</td>
+            <td class="actions admin-only">
+                <button class="small danger" onclick="playerAction('${esc(p.id)}','kill')">Kill</button>
+                ${freezeBtn}
+                <button class="small" onclick="playerAction('${esc(p.id)}','reset')">Reset</button>
+                <button class="small" onclick="if(confirm('Disconnect ${esc(p.code)}?')) playerAction('${esc(p.id)}','kick')">Kick</button>
+            </td>
+        </tr>`;
+    });
+    document.getElementById('rows').innerHTML = rows.length
+        ? rows.join('')
+        : '<tr><td colspan="7" class="muted">Waiting for players…</td></tr>';
+
+    const f = c.finishers;
+    document.getElementById('finishersBox').innerHTML = f.length
+        ? `<div class="muted" style="margin-top:10px">Finished:</div><ol class="finishers">${
+            f.map(x => `<li><span class="code">${esc(x.code)}</span> in ${(x.timeMs / 1000).toFixed(1)}s</li>`).join('')
+          }</ol>`
+        : (c.active ? '<div class="muted" style="margin-top:10px">Nobody has finished yet.</div>' : '');
+}
+
+function tickCountdown() {
+    const el = document.getElementById('countdown');
+    if (!latest || !latest.challenge.active) {
+        el.textContent = latest && latest.challenge.startedAt ? 'ENDED' : '--:--';
+        el.className = 'countdown idle';
+        return;
+    }
+    const remaining = latest.challenge.endsAt - (Date.now() + clockOffset);
+    el.textContent = fmtTime(remaining);
+    el.className = 'countdown' + (remaining < 60000 ? ' low' : '');
+}
+
+async function refresh() {
+    try {
+        const res = await fetch('/api/scoreboard', { cache: 'no-store' });
+        if (!res.ok) throw new Error(res.status);
+        latest = await res.json();
+        clockOffset = latest.serverTime - Date.now();
+        render(latest);
+        document.getElementById('conn').textContent = 'live';
+    } catch (e) {
+        document.getElementById('conn').textContent = 'connection lost (' + e.message + ')';
+    }
+}
+
+refresh();
+setInterval(refresh, 500);
+setInterval(tickCountdown, 200);
+</script>
+</body>
+</html>

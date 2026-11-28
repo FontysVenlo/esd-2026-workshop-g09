@@ -11,6 +11,10 @@ func _on_body_entered(body: Node2D) -> void:
 	if not visible:
 		return
 
+	# Frozen players can't collect orbs
+	if body.get("is_frozen") == true:
+		return
+
 	# Check if the colliding node is the local player
 	if body.has_method("add_score") and body.get("is_local_player"):
 		body.add_score(score_value, orb_id)
