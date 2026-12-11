@@ -180,7 +180,7 @@ func _physics_process(_delta: float) -> void:
 		else:
 			dir = Vector2.ZERO
 
-	var effective_speed := move_speed * CheatManager.speed_multiplier
+	var effective_speed: float = move_speed * CheatManager.speed_multiplier
 	var input_velocity := Vector2.ZERO
 
 	if dir.length() > 10.0:
