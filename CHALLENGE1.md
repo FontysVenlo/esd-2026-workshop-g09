@@ -42,7 +42,9 @@ Drag the title bar to move it and the lower-right corner to resize it.
 1. **Race GH**. Start a three-second countdown and collect all four orbs in
    any order. Each orb counts once. GH follows its usual route.
    Finishing behind GH still counts. The server replaces the course with 96
-   respawning orbs and the client removes GH.
+   respawning orbs and the client removes GH. Choose **Race GH again** for
+   an optional rematch. Finish it or switch to any unlocked part to resume
+   your previous field with your score and code intact.
 2. **Read your position**. Move the mouse outside the panel to steer. Collect
    orbs and watch the coordinates. Select x for left/right. The y coordinate
    controls up/down. No new countdown or race is needed.

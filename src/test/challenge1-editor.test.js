@@ -162,12 +162,7 @@ test('field bot advances from its last step while acknowledgements are in flight
     });
 });
 
-test('one race unlocks the x/y question and manual steering, with no second race',async()=>{
-    const s=student();
-    s.stage('observe');
-    assert.ok(s.panel(2).disabled);
-    s.click('3');assert.ok(s.panel(3).disabled);
-    s.click('Start race');
+async function finishRace(s) {
     await s.advance(31);
     // Supply the mouse path through the four gates on the real server.
     for(let i=0;i<120 && !s.p.lab1.field;i++){
@@ -179,6 +174,15 @@ test('one race unlocks the x/y question and manual steering, with no second race
     }
     assert.ok(s.p.lab1.field);
     assert.equal(s.panel(2).disabled,false);
+}
+
+test('one race unlocks the x/y question and manual steering without requiring a rematch',async()=>{
+    const s=student();
+    s.stage('observe');
+    assert.ok(s.panel(2).disabled);
+    s.click('3');assert.ok(s.panel(3).disabled);
+    s.click('Start race');
+    await finishRace(s);
     s.click('2');s.click('y');assert.ok(s.panel(3).disabled);
     await s.advance();
     assert.equal(s.sent.at(-1).control,'manual');
@@ -186,6 +190,32 @@ test('one race unlocks the x/y question and manual steering, with no second race
     s.click('3');
     assert.equal(s.sent.filter(m=>m.type!=='lab1_update').length,1);
     assert.ok(s.panel(4).disabled);
+});
+
+test('Race GH again keeps unlocked panels and can be exited directly to saved code',async()=>{
+    const s=student();
+    s.stage('observe');
+    s.click('Start race');
+    await finishRace(s);
+    const replay=s.nodes.find(n=>n.tag==='button' && n.textContent==='Race GH again');
+    assert.ok(replay && !replay.hidden && !replay.disabled);
+    s.click('Race GH again');
+    s.snapshot();
+    assert.equal(s.p.lab1.field,false);
+    assert.equal(s.panel(2).disabled,false);
+    await finishRace(s);
+    assert.equal(s.p.lab1.history.length,2);
+    s.click('2');
+    assert.ok(replay.hidden);
+    s.click('x');s.click('3');s.write(targetSource);
+    s.click('1');s.click('Race GH again');
+    s.snapshot();
+    assert.equal(s.panel(3).disabled,false);
+    s.click('3');s.snapshot();
+    assert.ok(s.p.lab1.field);
+    assert.ok(replay.hidden);
+    assert.equal(s.editor.value,targetSource);
+    assert.equal(s.panel(4).disabled,true);
 });
 
 test('same editor runs both functions on the live field, then a server freeze ends auto-looting',async()=>{

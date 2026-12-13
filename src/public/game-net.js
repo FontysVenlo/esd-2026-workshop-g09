@@ -181,7 +181,7 @@
 
     // Every outgoing message passes through here.
     function send(message) {
-        if (labActive && !['lab1_update', 'lab1_start', 'lab1_restart'].includes(message.type)) return false;
+        if (labActive && !['lab1_update', 'lab1_start', 'lab1_restart', 'lab1_rematch', 'lab1_return'].includes(message.type)) return false;
         if (!socket || socket.readyState !== WebSocket.OPEN) {
             return false;
         }

@@ -31,7 +31,7 @@ function fixture(stage = 'enforce') {
     return {lab,add,update,drive,restart,players,messages,routes,begin,advance:ms=>time+=ms};
 }
 
-test('one race opens a personal, continuously replenished field with no further starts',()=>{
+test('one race opens a personal field and stale restart commands cannot reset it',()=>{
     const f=fixture('observe'), p=f.add(), other=f.add('B2');
     f.drive(p,1,undefined,'manual');
     assert.equal(p.lab1.field,true);
@@ -50,6 +50,41 @@ test('one race opens a personal, continuously replenished field with no further 
     assert.equal(p.lab1.orbs.length,96);
     assert.ok(Math.hypot(target.x-p.x,target.y-p.y)>200);
     assert.equal(other.score,0);
+});
+
+test('GH rematches restart the clock and restore only the requesting player’s field on finish or exit',()=>{
+    const f=fixture('observe'), p=f.add(), other=f.add('B2');
+    const command=type=>f.lab.handle(p,{type,round:f.lab.round,attempt:p.lab1.attempt,seq:p.lab1.seq+1});
+    command('lab1_rematch');
+    assert.equal(p.lab1.raceAt,null);
+    f.drive(p,1,undefined,'manual');
+    Object.assign(p.lab1.orbs[0],{x:p.x,y:p.y});
+    f.update(p,{control:'manual'});
+    const field=structuredClone(p.lab1.orbs), score=p.score, position=[p.x,p.y];
+    assert.ok(score>0);
+    const before=structuredClone(other);
+    for (const finish of [true,false,true]) {
+        const history=p.lab1.history.length;
+        command('lab1_rematch');
+        const race=f.lab.snapshot(p).lab1;
+        assert.ok(race.rematch && !race.field);
+        assert.equal(race.elapsed,-3000);
+        assert.equal(race.next,0);
+        assert.equal(p.score,0);
+        assert.equal(p.lab1.orbs.length,4);
+        f.restart(p);
+        if (finish) f.drive(p,1,undefined,'manual');
+        else command('lab1_return');
+        assert.ok(p.lab1.field);
+        assert.equal(p.lab1.history.length,history+Number(finish));
+        assert.deepEqual(p.lab1.orbs,field);
+        assert.deepEqual([p.x,p.y],position);
+        assert.equal(p.score,score);
+        assert.deepEqual(other,before);
+    }
+    const bot=fixture('bot'), b=bot.add();
+    bot.lab.handle(b,{type:'lab1_rematch',round:bot.lab.round,attempt:b.lab1.attempt,seq:0});
+    assert.ok(b.lab1.field);
 });
 
 function loot(f,p,control='auto') {

@@ -64,6 +64,28 @@ module.exports = function createLab({ app, getPlayers, getOrbs = () => [], onSta
             lessonStartedAt: s.lessonStartedAt,
             checkpoints: s.field ? [] : makeOrbs(s.layout), ghostMs: RaceCourse.duration(s.layout) });
     }
+    // A rematch borrows the canvas. Keep the student's field, score and bot
+    // progress intact, even if they leave the race before the fourth pickup.
+    function resumeField(p) {
+        const race = p.lab1;
+        const saved = race.savedField;
+        p.lab1 = saved.state;
+        const s = p.lab1;
+        s.attempt = race.attempt + 1;
+        s.seq = race.seq;
+        s.creditAt = now();
+        s.lastSnapshot = -Infinity;
+        if (race.finishMs !== null) {
+            s.finishMs = race.finishMs;
+            s.won = race.won;
+        }
+        p.x = p.target_x = saved.x;
+        p.y = p.target_y = saved.y;
+        p.score = saved.score;
+        p.orbs = saved.orbs;
+        send(p.id, {type:'init', playerId:p.id, code:p.code, orbs:s.orbs});
+        course(p);
+    }
     function publicStatus(p) {
         const s = p.lab1;
         if (!s) return null;
@@ -104,15 +126,23 @@ module.exports = function createLab({ app, getPlayers, getOrbs = () => [], onSta
         const s = p.lab1;
         if (!s || s.round !== round) return;
         if (p.frozen || now() < p.frozenUntil) return;
-        if (data.type === 'lab1_start' || data.type === 'lab1_restart') {
-            if (s.field) return;
+        if (['lab1_start','lab1_restart','lab1_rematch','lab1_return'].includes(data.type)) {
             if (Object.keys(data).some(k => !['type', 'round', 'attempt', 'seq'].includes(k)) || data.round !== round || data.attempt !== s.attempt ||
                 !Number.isSafeInteger(data.seq) || data.seq <= s.seq ) return;
+            if (data.type === 'lab1_return') {
+                if (!s.savedField) return;
+                s.seq = data.seq;
+                return resumeField(p);
+            }
             const first = s.raceAt === null;
-            if (first ? data.type !== 'lab1_start' : data.type !== 'lab1_restart' || now() - s.resetAt < 1000) return;
+            if (s.field) {
+                if (stage !== 'observe' || s.finishMs === null || data.type !== 'lab1_rematch') return;
+            } else if (first ? data.type !== 'lab1_start' : data.type !== 'lab1_restart' || now() - s.resetAt < 1000) return;
             s.seq = data.seq;
+            const savedField = s.field ? {state:s, x:p.x, y:p.y, score:p.score, orbs:p.orbs} : s.savedField;
             if (!first) resetPlayer(p, true);
             const race = p.lab1;
+            race.savedField = savedField;
             race.raceAt = now() + 3000;
             race.creditAt = race.raceAt;
             race.lastSnapshot = -Infinity;
@@ -196,6 +226,7 @@ module.exports = function createLab({ app, getPlayers, getOrbs = () => [], onSta
                     if (s.history.length > 8) s.history.shift();
                     audit(p, 'finish', `${s.finishMs} ms; ghost ${RaceCourse.duration(s.layout)} ms`);
                     if (stage === 'observe') {
+                        if (s.savedField) return resumeField(p);
                         openField(p, now());
                         send(p.id, {type:'init', playerId:p.id, code:p.code, orbs:s.orbs});
                         course(p);
@@ -284,7 +315,7 @@ module.exports = function createLab({ app, getPlayers, getOrbs = () => [], onSta
                 y: Math.round(p.y * 10) / 10, score: p.score, frozen: p.frozen || now() < p.frozenUntil } },
                 config: { authority: 'server', prediction: false, interpolation: true, cheat_access: false, cheatLab: false },
                 lab1: { stage, round, attempt: s.attempt, layout: s.layout, next: s.next,
-                    field:s.field, botPickups:s.botPickups, autoPickups:s.autoPickups, flagged:p.frozenReason === 'bot',
+                    field:s.field, rematch:!!s.savedField, botPickups:s.botPickups, autoPickups:s.autoPickups, flagged:p.frozenReason === 'bot',
                     completed: s.completed, nextSequence: s.seq + 1,
                     elapsed: s.raceAt === null ? 0 : s.finishMs ?? now() - s.raceAt,
                     ready: !s.field && s.raceAt === null, racing: !s.field && s.raceAt !== null && now() >= s.raceAt && s.finishMs === null,

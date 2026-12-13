@@ -70,6 +70,7 @@ function move(me, target, dt) {
     let lab, course, playerId, me, orbs = [], lessonId, stage = 'off', round, attempt, seq = 0;
     let page = 0, unlocked = 0, flagged = false, running = false, worker, pending, timeout, request = 0;
     let lastTick = performance.now(), point, startPending = false, requestedAt, initialPickups;
+    let returnPage = null;
     let useBot = false, useEdit = false, override = false, paths = [];
     let win, toggle, banner, heading, task, progress, status, next, race, quiz, coding, editor, hint, controls, steps;
     let finale, extra, editEditor, log, overlay, partStatus, code, freezeScreen, freezeResult;
@@ -117,6 +118,11 @@ function move(me, target, dt) {
     }
     function showPage(i) {
         if (i<0 || i>unlocked || (flagged && i!==4)) return;
+        if (stage==='observe' && i>0 && (lab.rematch || startPending)) {
+            returnPage = i;
+            if (lab.rematch && !startPending) raceCommand('lab1_return');
+            return;
+        }
         stop();
         page = i;
         const optional = extras[stage];
@@ -124,7 +130,7 @@ function move(me, target, dt) {
         task.textContent = optional ? optional[1] : tasks[i];
         steps.hidden = !!optional;
         quiz.hidden = i!==1;
-        race.hidden = (i!==0 && !optional) || lab.field;
+        race.hidden = (i!==0 && !optional) || (lab.field && stage!=='observe');
         coding.hidden = i!==2 && i!==3;
         finale.hidden = i!==4 || flagged;
         extra.hidden = !optional;
@@ -141,11 +147,12 @@ function move(me, target, dt) {
     }
     function beginLesson() {
         const saved = load(progressKey);
-        unlocked = extras[stage] ? 5 : stage==='bot' ? 2 : lab.field ? 1 : 0;
-        if (lab.field && saved?.round===round && saved.stage===stage && saved.lessonId===lessonId &&
+        returnPage = null;
+        unlocked = extras[stage] ? 5 : stage==='bot' ? 2 : lab.field || lab.rematch ? 1 : 0;
+        if ((lab.field || lab.rematch) && saved?.round===round && saved.stage===stage && saved.lessonId===lessonId &&
             Number.isInteger(saved.unlocked) && saved.unlocked<=4) unlocked = Math.max(unlocked,saved.unlocked);
         if (lab.field && lab.completed) unlocked = 4;
-        showPage(unlocked);
+        showPage(lab.rematch ? 0 : unlocked);
         show(true);
     }
     function receive(message) {
@@ -167,6 +174,7 @@ function move(me, target, dt) {
             banner.hidden = win.hidden = toggle.hidden = freezeScreen.hidden = true;
             return;
         }
+        const wasField = lab?.field;
         lab = message.lab1;
         me = message.players[playerId];
         if (!me) return;
@@ -181,16 +189,23 @@ function move(me, target, dt) {
             if (changed) beginLesson();
         }
         seq = Math.max(seq,lab.nextSequence);
-        if (startPending && (lab.elapsed<0 || performance.now()-requestedAt>2000)) startPending=false;
+        if (startPending && (lab.elapsed<0 && returnPage===null || performance.now()-requestedAt>2000)) startPending=false;
         if (flagged!==wasFlagged && !changed) {
             unlocked=4; showPage(4); show(true);
             if (!flagged && !me.frozen) say('Your teacher resumed play.');
         }
         if (me.frozen && worker) stop();
-        if (lab.field && unlocked===0) {
+        if (returnPage!==null && !startPending) {
+            if (lab.rematch) raceCommand('lab1_return');
+            else if (lab.field) {
+                const destination = returnPage;
+                returnPage = null;
+                showPage(destination);
+            }
+        }
+        if (stage==='observe' && lab.field && !wasField && page===0) {
             complete(0);
-            race.hidden=true;
-            say('Race finished! Click Next step to explore the field.', 'ok');
+            say((lab.won ? 'You beat GH!' : 'Race finished!') + ' Race again or continue to Part 2.', 'ok');
         }
         if (page===3 && running && lab.botPickups>initialPickups) {
             stop(); complete(3);
@@ -200,7 +215,7 @@ function move(me, target, dt) {
         banner.hidden = me.frozen || !(countdown || lab.racing && lab.elapsed<650);
         banner.textContent = countdown ? String(Math.ceil(-lab.elapsed/1000)) : 'GO!';
         race.disabled = !!(me.frozen || countdown || startPending);
-        race.textContent = lab.ready ? 'Start race' : 'Restart race';
+        race.textContent = lab.field ? 'Race GH again' : lab.ready ? 'Start race' : 'Restart race';
         if (flagged) return;
         if (me.frozen) progress.textContent = 'Paused by your teacher';
         else if (page===4 && lab.autoPickups!=null) progress.textContent = 'Orbs auto-looted: '+lab.autoPickups;
@@ -213,8 +228,11 @@ function move(me, target, dt) {
         }
     }
     function startRace() {
-        if (lab.field || me.frozen || startPending) return;
-        const type = lab.ready ? 'lab1_start' : 'lab1_restart';
+        if (me.frozen || startPending || (lab.field && (stage!=='observe' || page!==0))) return;
+        say('');
+        raceCommand(lab.field ? 'lab1_rematch' : lab.ready ? 'lab1_start' : 'lab1_restart');
+    }
+    function raceCommand(type) {
         if (window.GameNet.sendWorkshopUpdate({type,round,attempt,seq:seq++})) {
             point=null; startPending=true; requestedAt=performance.now();
         }
