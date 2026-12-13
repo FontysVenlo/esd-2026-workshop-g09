@@ -276,6 +276,7 @@
         offScore: undefined,     // offset the student found in step 2
         step: 0,                 // highest completed step
         joined: false,           // opening Part 3 joins the match for the round
+        pendingPlay: null,
         round: null,
         live: false,
         running: false,
@@ -293,6 +294,10 @@
                 for (let step = 1; step <= progress; step++) GameNet.sendLabProgress(step, lab.round);
             }
             board.reset();
+        } else if (msg.type === 'esp_debug_play' && Number.isInteger(msg.round)) {
+            // The dashboard command can arrive ahead of the first frame of a new round.
+            if (lab.enabled && msg.round === lab.round) ui.restoreGuide(true);
+            else lab.pendingPlay = msg.round;
         } else if (msg.type === 'esp_last_killer' && lab.enabled && msg.round === lab.round) {
             bonus.setLastKiller(msg.killerId);
         } else if (msg.type === 'orb_moved' && msg.orb && lab.enabled) {
@@ -320,8 +325,10 @@
             if (enabled && (entering || patched || lab.round !== msg.espRound)) {
                 lab.round = msg.espRound;
                 ui.resetLesson();
-                if (patched) ui.onPatched(version);
+                if (lab.pendingPlay !== null && lab.pendingPlay === lab.round) ui.restoreGuide(true);
+                else if (patched) ui.onPatched(version);
                 else ui.restoreGuide();
+                lab.pendingPlay = null;
                 ui.openLesson();
             }
             if (enabled && lab.live) {
@@ -840,7 +847,6 @@ for (let i = 0; i < count; i++) {
         function syncLive() {
             lab.live = lab.enabled && view === 3 && part === tasks.length;
             win.classList.toggle('finale',lab.live);
-            skip.style.display = teacher && !lab.live && lab.step < 3 ? '' : 'none';
             if (!lab.live) { stopOverlay(); bonus.show(false); }
             board.hide();
         }
@@ -927,26 +933,8 @@ for (let i = 0; i < count; i++) {
             card.append(b);
             return b;
         });
-        let teacher = false, checking = false, checkedRound;
-        const skip = el('button', {style:'display:none;align-self:flex-end;margin:8px 10px 0',
-            onclick:()=>ui.restoreGuide(true)}, 'Teacher · Skip to ESP play');
-        bd.append(skip, c1, c2, c3);
+        bd.append(c1, c2, c3);
         let view = 1;
-        // The protected API returns 401 silently for students. Never infer teacher
-        // access from a URL parameter or a saved student preference.
-        async function checkTeacher() {
-            if (checking || !window.fetch || checkedRound === lab.round) return;
-            checking = true;
-            const round = lab.round;
-            try {
-                const response = await window.fetch('/api/lab', {cache:'no-store'});
-                if (!lab.enabled || round !== lab.round) return;
-                checkedRound = round;
-                teacher = response.ok;
-                ui.refreshSteps();
-            } catch { /* The regular lesson remains available offline. */ }
-            finally { checking = false; }
-        }
 
         function showStep(n) {
             if (lab.step < n - 1) return;          // locked
@@ -988,7 +976,6 @@ for (let i = 0; i < count; i++) {
                 : 'not attached';
         };
         ui.refreshSteps = () => {
-            skip.style.display = teacher && !lab.live && lab.step < 3 ? '' : 'none';
             cards.forEach((card, i) => {
                 const n = i + 1;
                 const done = lab.step >= n;
@@ -1043,14 +1030,13 @@ for (let i = 0; i < count; i++) {
         };
         ui.setEnabled = on => {
             btn.style.display = on ? '' : 'none';
-            if (!on) { teacher = false; checkedRound = undefined; win.style.display = 'none'; syncLive(); }
+            if (!on) { win.style.display = 'none'; syncLive(); }
         };
         ui.openLesson = () => toggle(true);
 
         function toggle(force) {
             if (!lab.enabled) return;
             const show = force === undefined ? win.style.display === 'none' : force;
-            if (show && lab.step < 3) checkTeacher();
             win.style.display = show ? '' : 'none';
             btn.style.display = show ? 'none' : '';
             if (show && !win.dataset.placed) {

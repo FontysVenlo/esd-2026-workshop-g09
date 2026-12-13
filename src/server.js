@@ -992,8 +992,10 @@ app.post('/api/challenge/stop', (req, res) => {
 });
 
 // --- CHEAT LAB CONTROLS ---
-function labSummary() {
+function labSummary(req) {
     return {
+        round: espRound,
+        myTabs: lab1.browserPlayers(req).map(({id, code}) => ({id, code})),
         connected: Object.keys(players).length,
         joined: adminConfig.cheatLab ? Object.values(players).filter(inMatch).length : 0,
         gameVersion: adminConfig.gameVersion,
@@ -1003,7 +1005,20 @@ function labSummary() {
     };
 }
 
-app.get('/api/lab', (req, res) => res.json(labSummary()));
+app.get('/api/lab', (req, res) => res.json(labSummary(req)));
+
+// Only the protected dashboard can request a jump, and only for its own game tabs.
+app.post('/api/lab/debug-play', (req, res) => {
+    if (!adminConfig.cheatLab || req.body?.round !== espRound) {
+        return res.status(409).json({error:'Check the current Challenge 2 round.'});
+    }
+    const target = lab1.browserPlayers(req).find(p => p.id === req.body.playerId);
+    if (!target || playerSockets[target.id]?.readyState !== WebSocket.OPEN) {
+        return res.status(404).json({error:'Open the game in this browser and try again.'});
+    }
+    sendTo(target.id, {type:'esp_debug_play', round:espRound});
+    res.json({success:true, code:target.code});
+});
 
 // Old teacher bookmarks use the same game as everyone else.
 app.get('/esp-test.html', (req, res) => res.redirect('/'));
@@ -1016,13 +1031,13 @@ app.post('/api/lab/patch', (req, res) => {
     for (const p of Object.values(players)) resetEsp(p);
     dumperReadyAt = Date.now() + (delaySec === undefined ? 180 : delaySec) * 1000;
     console.log(`[LAB] Game patched to v${adminConfig.gameVersion}`);
-    res.json({ success: true, lab: labSummary() });
+    res.json({ success: true, lab: labSummary(req) });
 });
 
 app.post('/api/lab/release-dumper', (req, res) => {
     dumperReadyAt = 0;
     adminConfig.dumperVersion = adminConfig.gameVersion;
-    res.json({ success: true, lab: labSummary() });
+    res.json({ success: true, lab: labSummary(req) });
 });
 
 app.post('/api/lab/reset', (req, res) => {
@@ -1031,7 +1046,7 @@ app.post('/api/lab/reset', (req, res) => {
     adminConfig.dumperVersion = 1;
     dumperReadyAt = 0;
     for (const p of Object.values(players)) resetEsp(p);
-    res.json({ success: true, lab: labSummary() });
+    res.json({ success: true, lab: labSummary(req) });
 });
 
 // Start server

@@ -87,9 +87,10 @@ completion indicator counts live ESP use with at least one other player.
 
 ### Optional ESP workshop
 
-During Challenge 2, signed-in teachers can select **Teacher · Skip to ESP play**
-in their own **F2** panel. This joins the live class match in that tab and opens
-the congratulations panel. Other students keep their own progress.
+For debugging, keep a game tab open in the same browser as the admin dashboard.
+Start Challenge 2, then click **Debug · Skip to Part 3 play** on the dashboard.
+If you have several game tabs, select your player code first. Only that tab
+joins the live match and opens the congratulations panel. Students keep their progress.
 
 Choose **More challenge?** for one optional task at a time.
 

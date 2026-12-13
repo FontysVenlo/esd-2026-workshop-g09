@@ -9,20 +9,23 @@ const { spawn } = require('node:child_process');
 test('Challenge 2 starts and ends in place without changing other classroom settings', async () => {
     const html = fs.readFileSync(path.join(__dirname, '../private/admin.html'), 'utf8');
     const elements = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)]
-        .map(([,id]) => [id, { replaceChildren() {} }]));
+        .map(([,id]) => [id, { replaceChildren(first) { this.value = first?.value; } }]));
     const requests = [];
     let active = false;
     const context = {
         window: { CheatLabLayout: () => ({}) }, setInterval() {},
+        Option: function(text,value) { this.value=value; },
         document: { getElementById: id => elements[id] },
         async adminFetch(url, options) {
             if (options?.method === 'POST') {
                 const body = JSON.parse(options.body);
                 requests.push([url,body]);
+                if (url === '/api/lab/debug-play') return Response.json({code:'B2'});
                 active = body.cheatLab;
             }
             if (url === '/api/challenge1') return Response.json({stage:'off', stages:[], players:[], round:1});
-            if (url === '/api/lab') return Response.json({cheatLab:active, joined:active ? 2 : 0, connected:5});
+            if (url === '/api/lab') return Response.json({cheatLab:active, joined:active ? 2 : 0, connected:5,
+                round:42, myTabs:[{id:'one',code:'A1'},{id:'two',code:'B2'}]});
             return Response.json({});
         }
     };
@@ -31,13 +34,21 @@ test('Challenge 2 starts and ends in place without changing other classroom sett
     await context.refreshLab();
     assert.equal(elements.startEsp.hidden,false);
     assert.equal(elements.startEsp.disabled,false);
+    assert.equal(elements.debugEsp.disabled,true);
     await context.setEsp(true);
     assert.equal(elements.startEsp.hidden,true);
     assert.equal(elements.stopEsp.hidden,false);
     assert.match(elements.espStatus.textContent,/2 of 5 in multiplayer/);
+    assert.equal(elements.debugEsp.disabled,false);
+    assert.equal(elements.debugTab.hidden,false);
+    elements.debugTab.value='two';
+    await context.debugEspPlay();
+    assert.match(elements.debugStatus.textContent,/B2/);
     await context.setEsp(false);
     assert.equal(elements.startEsp.hidden,false);
-    assert.deepEqual(requests,[['/api/config',{cheatLab:true}],['/api/config',{cheatLab:false}]]);
+    assert.equal(elements.debugEsp.disabled,true);
+    assert.deepEqual(requests,[['/api/config',{cheatLab:true}],
+        ['/api/lab/debug-play',{round:42,playerId:'two'}],['/api/config',{cheatLab:false}]]);
 });
 
 test('expired admin login pauses network polling and offers one explicit sign-in button', async () => {

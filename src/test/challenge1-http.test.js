@@ -30,6 +30,7 @@ test('real HTTP/WebSocket flow: admin stages, isolated state, persistence and en
     assert.equal((await fetch(base + '/admin.html')).status, 401);
     const panel=await (await fetch(base+'/admin.html',{headers})).text();
     assert.match(panel,/onclick="setEsp\(true\)">Start Challenge 2/);
+    assert.match(panel,/onclick="debugEspPlay\(\)">Debug · Skip to Part 3 play/);
     assert.doesNotMatch(panel,/esp-test\.html/);
     const bookmark=await fetch(base+'/esp-test.html',{redirect:'manual'});
     assert.equal(bookmark.status,302);
@@ -49,6 +50,7 @@ test('real HTTP/WebSocket flow: admin stages, isolated state, persistence and en
         ws.on('message', raw => {
             const msg=JSON.parse(raw);
             if (msg.type==='lab_archive') data.archive=msg;
+            if (msg.type==='esp_debug_play') data.debugPlay=msg;
             if (msg.type==='orb_moved') data.lastOrb=msg.orb;
             if (msg.type==='esp_last_killer') data.lastKiller=msg;
         });
@@ -127,7 +129,25 @@ test('real HTTP/WebSocket flow: admin stages, isolated state, persistence and en
     assert.equal(restored.state.standings,undefined);
     assert.equal((await admin('/api/challenge1')).intro,null);
     const previousEsp = restored.state.espRound;
+    const secondTab=await participant(restored.cookie,'esp');
+    const myHeaders={...headers,Cookie:restored.cookie};
+    const myLab=await (await fetch(base+'/api/lab',{headers:myHeaders})).json();
+    assert.deepEqual(myLab.myTabs.map(t=>t.id).sort(),[restored.init.playerId,secondTab.init.playerId].sort());
+    const debug=(id,round=previousEsp,auth=myHeaders)=>fetch(base+'/api/lab/debug-play',{
+        method:'POST', headers:auth, body:JSON.stringify({round,playerId:id})
+    });
+    assert.equal((await debug(restored.init.playerId,previousEsp,{Cookie:restored.cookie,'Content-Type':'application/json'})).status,401);
+    assert.equal((await debug(bob.init.playerId)).status,404);
+    assert.equal((await debug(restored.init.playerId,previousEsp-1)).status,409);
+    assert.equal((await debug(secondTab.init.playerId)).status,200);
+    await until(()=>secondTab.debugPlay);
+    assert.equal(secondTab.debugPlay.round,previousEsp);
+    assert.equal(restored.debugPlay,undefined);
+    assert.equal(bob.debugPlay,undefined);
+    secondTab.ws.close();
+    await new Promise(resolve=>secondTab.ws.once('close',resolve));
     await admin('/api/challenge1/intro',{join:true});
+    assert.equal((await debug(restored.init.playerId)).status,409);
     await until(()=>restored.state.match==='intro');
     assert.equal(restored.state.config.cheatLab,false);
     await admin('/api/challenge1/stage',{stage:'bot'});

@@ -117,18 +117,17 @@ test('Tab follows intro state, ignores editing and clears on release, blur and p
     assert.equal(s.tab(),false);
 });
 
-test('teacher shortcut opens the completed Play screen and Tab without a second player', async () => {
+test('only the dashboard command opens Play early, with no skip control in any game tab', () => {
     const admin=student(), regular=student();
-    const shortcut='Teacher · Skip to ESP play';
     for (const s of [admin,regular]) {
-        s.window.fetch=async url=>({ok:url==='/api/lab' && s===admin});
         s.state('esp');
         assert.equal(s.byId('cheatlab').style.display,'');
+        assert.ok(!s.nodes.some(n=>n.tag==='button' && /skip/i.test(n.textContent)));
     }
-    await new Promise(resolve=>setImmediate(resolve));
-    assert.equal(regular.button(shortcut).style.display,'none');
-    assert.equal(admin.button(shortcut).style.display,'');
-    admin.click(shortcut);
+    regular.receive({type:'esp_debug_play',round:0});
+    admin.window.emit('keydown',{key:'F2',preventDefault(){}});
+    admin.receive({type:'esp_debug_play',round:1});
+    assert.equal(admin.byId('cheatlab').style.display,'');
     assert.ok(admin.button('More challenge?'));
     assert.ok(admin.button('Play with ESP'));
     assert.equal(admin.tab(),true);
@@ -140,6 +139,11 @@ test('teacher shortcut opens the completed Play screen and Tab without a second 
     assert.equal(regular.byId('cheatlab').style.display,'none');
     regular.state('esp',{},2);
     assert.equal(regular.byId('cheatlab').style.display,'');
+    assert.deepEqual(regular.progress,[]);
+    const early=student();
+    early.receive({type:'esp_debug_play',round:2});
+    early.state('esp',{},2);
+    assert.deepEqual(early.progress,[1,2,3]);
 });
 
 test('four gated ESP answers lead to a live, human-only overlay and individual Tab access', () => {

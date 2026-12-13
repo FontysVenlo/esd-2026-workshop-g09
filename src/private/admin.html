@@ -68,8 +68,10 @@
         <button id="startEsp" disabled onclick="setEsp(true)">Start Challenge 2</button>
         <button id="stopEsp" hidden onclick="setEsp(false)">End Challenge 2</button>
         <p class="status" id="espStatus" aria-live="polite">Loading...</p>
+        <select id="debugTab" aria-label="Your game tab" hidden></select>
+        <button id="debugEsp" disabled onclick="debugEspPlay()">Debug · Skip to Part 3 play</button>
+        <span id="debugStatus" aria-live="polite"></span>
         <details><summary>Teacher tools and answers</summary>
-            <p>To test Part 3, open F2 in your own game tab and select Teacher · Skip to ESP play. This affects only your player.</p>
             <p>Game version <span id="gameVersion" class="status">1</span>  |  dumper knows <span id="dumperVersion" class="status">1</span> <span id="dumperEta"></span></p>
             <label>Dumper delay after a patch (seconds): <input type="number" id="dumperDelay" value="180" min="0" max="1800" style="width:80px"></label>
             <button class="warn" onclick="labAction('patch', { dumperDelaySec: Number(document.getElementById('dumperDelay').value) })">Patch game (shuffle offsets)</button>
@@ -194,7 +196,44 @@ async function loadConfig() {
 
 function hex(n) { return '0x' + n.toString(16).toUpperCase().padStart(2, '0'); }
 
+let debugRound, debugTabs = [], debugBusy = false;
+function renderDebug(lab) {
+    const tabs = lab.myTabs || [];
+    const picker = document.getElementById('debugTab');
+    const activeRound = lab.cheatLab ? lab.round : null;
+    if (debugRound !== activeRound || JSON.stringify(tabs) !== JSON.stringify(debugTabs)) {
+        const previous = picker.value;
+        debugTabs = tabs;
+        debugRound = activeRound;
+        picker.replaceChildren(...tabs.map(tab => new Option('Player ' + tab.code, tab.id)));
+        if (tabs.some(tab => tab.id === previous)) picker.value = previous;
+        picker.hidden = tabs.length < 2;
+        document.getElementById('debugStatus').textContent = !activeRound ? 'Start Challenge 2 first.'
+            : !tabs.length ? 'Open the game in this browser first.'
+            : tabs.length === 1 ? 'Only your player ' + tabs[0].code + '.' : 'Only the selected game tab.';
+    }
+    document.getElementById('debugEsp').disabled = debugBusy || !activeRound || !tabs.length;
+}
+
+async function debugEspPlay() {
+    const status = document.getElementById('debugStatus');
+    const playerId = document.getElementById('debugTab').value;
+    if (debugBusy || !debugRound || !playerId) return;
+    debugBusy = true;
+    document.getElementById('debugEsp').disabled = true;
+    try {
+        const response = await adminFetch('/api/lab/debug-play', {
+            method:'POST', headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({round:debugRound, playerId})
+        });
+        const result = await response.json();
+        status.textContent = response.ok ? 'Sent to your game tab ' + result.code + '.' : result.error;
+    } catch { status.textContent = 'Could not reach your game tab. Try again.'; }
+    finally { debugBusy = false; await refreshLab(); }
+}
+
 function renderLab(lab) {
+    renderDebug(lab);
     document.getElementById('startEsp').hidden = lab.cheatLab;
     document.getElementById('startEsp').disabled = false;
     document.getElementById('stopEsp').hidden = !lab.cheatLab;

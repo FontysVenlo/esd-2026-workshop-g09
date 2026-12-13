@@ -246,6 +246,9 @@ module.exports = function createLab({ app, getPlayers, getOrbs = () => [], onSta
             const record = sessions.get(sessionToken(req));
             return !!record;
         },
+        browserPlayers(req) {
+            return Array.from(sessions.get(sessionToken(req))?.active || []);
+        },
         attach(p, req) {
             const record = sessions.get(sessionToken(req));
             if (!record) return false;
