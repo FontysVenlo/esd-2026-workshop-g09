@@ -1,0 +1,58 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { spawn } = require('node:child_process');
+
+test('expired admin login pauses network polling and offers one explicit sign-in button', async () => {
+    let requests = 0, reloads = 0;
+    const nodes = [];
+    const document = {
+        getElementById: id => nodes.find(n => n.id === id),
+        createTextNode: text => text,
+        createElement: tag => ({ tag, children: [], style: {}, append(...children) { this.children.push(...children); }, setAttribute() {}, addEventListener(event, fn) { this[event] = fn; } }),
+        body: { prepend: node => nodes.push(node) }
+    };
+    const window = { location: { reload() { reloads++; } } };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/admin-session.js'), 'utf8'), {
+        window, document,
+        fetch: async () => { requests++; return new Response('{"error":"Sign in required"}', { status: 401 }); }
+    });
+    assert.equal((await window.adminFetch('/api/config')).status, 401);
+    for (let i = 0; i < 10; i++) assert.equal((await window.adminFetch('/api/scoreboard')).status, 401);
+    assert.equal(requests, 1); assert.equal(nodes.length, 1); assert.equal(reloads, 0);
+    nodes[0].children.find(node => node.tag === 'button').click();
+    assert.equal(reloads, 1);
+});
+
+test('default admin password survives restarts; background auth failures never challenge the browser', async t => {
+    for (let restart = 0; restart < 2; restart++) {
+        const env = { ...process.env, HOST: '127.0.0.1', PORT: '0' };
+        delete env.ADMIN_USER; delete env.ADMIN_PASS;
+        const child = spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), env, stdio: ['ignore', 'pipe', 'pipe'] });
+        t.after(() => child.kill());
+        const port = await new Promise((resolve, reject) => {
+            let output = '';
+            child.stdout.on('data', data => {
+                output += data;
+                const match = output.match(/Workshop server running at http:\/\/localhost:(\d+)/);
+                if (match) resolve(match[1]);
+            });
+            child.once('error', reject);
+            child.once('exit', code => reject(new Error('Server exited: ' + code)));
+        });
+        const base = 'http://127.0.0.1:' + port;
+        const denied = await fetch(base + '/api/config');
+        assert.equal(denied.status, 401);
+        assert.equal(denied.headers.get('www-authenticate'), null);
+        const wrong = await fetch(base + '/api/scoreboard', { headers: { Authorization: 'Basic ' + Buffer.from('admin:wrong').toString('base64') } });
+        assert.equal(wrong.status, 401); assert.equal(wrong.headers.get('www-authenticate'), null);
+        const page = await fetch(base + '/admin.html');
+        assert.equal(page.status, 401); assert.match(page.headers.get('www-authenticate'), /Basic/);
+        const signedIn = await fetch(base + '/api/config', { headers: { Authorization: 'Basic ' + Buffer.from('admin:123456').toString('base64') } });
+        assert.equal(signedIn.status, 200);
+        child.kill();
+    }
+});

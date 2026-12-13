@@ -3,10 +3,13 @@ const http = require('http');
 const path = require('path');
 const WebSocket = require('ws');
 const compression = require('compression');
+const createAuthorityLab = require('./authority-lab');
+const espRewards = require('./public/esp-rewards');
 
 const app = express();
 const server = http.createServer(app);
-const wss = new WebSocket.Server({ server });
+// maxPayload: no client message is ever bigger than a few hundred bytes. Anything larger is abuse.
+const wss = new WebSocket.Server({ server, maxPayload: 4 * 1024 });
 
 app.use(compression());
 app.use(express.json());
@@ -15,7 +18,7 @@ app.use(express.json());
 // Override with environment variables before the workshop, e.g.
 //   ADMIN_USER=admin ADMIN_PASS=something-else npm start
 const ADMIN_USER = process.env.ADMIN_USER || "admin";
-const ADMIN_PASS = process.env.ADMIN_PASS || "workshop2026!";
+const ADMIN_PASS = process.env.ADMIN_PASS || '123456';
 
 const adminAuth = (req, res, next) => {
     const authHeader = req.headers.authorization || "";
@@ -32,6 +35,11 @@ const adminAuth = (req, res, next) => {
         }
     }
 
+    // Background polls must never open the browser's native login dialog.
+    // Only navigating to a protected page asks for credentials.
+    if (req.originalUrl.startsWith('/api/')) {
+        return res.status(401).json({ error: 'Sign in required. Reload the admin page to sign in.' });
+    }
     res.setHeader('WWW-Authenticate', 'Basic realm="Workshop Admin Panel"');
     res.status(401).send('Authentication required.');
 };
@@ -48,7 +56,23 @@ app.get('/scoreboard', adminAuth, (req, res) => res.redirect('/scoreboard.html')
 app.use('/api', adminAuth);
 
 // Serve static files (Godot Web Export)
-app.use(express.static(path.join(__dirname, 'public')));
+// Worker code has no network access or child workers. Its eval permission is
+// confined to this worker response, never granted to the game/admin pages.
+app.get('/lab1-worker.js', (req, res) => {
+    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-eval'; connect-src 'none'; worker-src 'none'");
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.sendFile(path.join(__dirname, 'public', 'lab1-worker.js'));
+});
+app.get('/index.wasm', (req, res, next) => {
+    res.vary('Accept-Encoding');
+    const compressed = path.join(__dirname, 'public', 'index.wasm.gz');
+    if (req.acceptsEncodings('gzip', 'identity') !== 'gzip' || !require('fs').existsSync(compressed)) return next();
+    res.type('application/wasm'); res.setHeader('Content-Encoding', 'gzip');
+    res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate'); res.sendFile(compressed);
+});
+app.use(express.static(path.join(__dirname, 'public'), { setHeaders(res, filename) {
+    if (/\.(html|js)$/.test(filename)) res.setHeader('Cache-Control', 'no-cache');
+} }));
 
 // --- ADMIN SWITCHBOARD CONFIGURATION (broadcast to every client in each snapshot) ---
 let adminConfig = {
@@ -60,7 +84,10 @@ let adminConfig = {
     packetLoss: 0,              // Packet loss percentage (0 - 100)
     interestManagement: false,  // Visibility filter (not implemented yet)
     serverClock: false,         // Tick rate validation (not implemented yet)
-    botDetector: false          // Flag regular inputs
+    botDetector: false,         // Flag regular inputs
+    cheatLab: false,            // Part 3: show the Cheat Lab window to students
+    gameVersion: 1,             // Cheat Lab memory layout version ("Patch game" raises it)
+    dumperVersion: 1            // Newest version the Cheat Lab dumper knows about
 };
 const CONFIG_KEYS = Object.keys(adminConfig);
 
@@ -83,6 +110,40 @@ let challenge = {
 };
 
 const KILL_RESPAWN_FREEZE_MS = 3000;
+
+// --- CHEAT LAB: dumper lags behind a game patch (like real dumpers after an update) ---
+let dumperReadyAt = 0;
+
+// --- ABUSE LIMITS (keep the workshop alive when someone writes a loop in DevTools) ---
+const MAX_PLAYERS = 40;             // more connections are refused
+const MSG_RATE = 60;                // messages per second per player (normal play sends ~20)
+const MSG_BURST = 120;
+const ORB_RATE = 15;                // eat_orb messages per second per player
+const ORB_BURST = 30;
+const SEND_BUFFER_LIMIT = 256 * 1024; // skip snapshots for clients that can't keep up
+
+function makeBucket(rate, burst) {
+    return { rate, burst, tokens: burst, last: Date.now() };
+}
+
+function takeToken(bucket) {
+    const now = Date.now();
+    bucket.tokens = Math.min(bucket.burst, bucket.tokens + (now - bucket.last) / 1000 * bucket.rate);
+    bucket.last = now;
+    if (bucket.tokens < 1) return false;
+    bucket.tokens -= 1;
+    return true;
+}
+
+// Returns a finite number clamped to [min, max], or undefined for anything else
+function cleanNumber(value, min, max) {
+    const n = Number(value);
+    if (typeof value === 'boolean' || value === null || value === '' || !Number.isFinite(n)) return undefined;
+    return Math.min(max, Math.max(min, n));
+}
+
+const WORLD_LIMIT = 5000;           // arena is 4000x4000, a bit of slack
+const SCORE_LIMIT = 10000;          // same clamp as the client (player.gd set_score)
 
 // --- UNIQUE 2-CHARACTER CODE POOL SYSTEM ---
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -118,6 +179,21 @@ let players = {};
 const playerSockets = {};
 
 // --- SHARED SERVER-SYNCED EXP ORBS ---
+const {createGH, stepGH, rankPlayers, resolveContact} = require('./intro-gh');
+let introGH = null, introResult = null;
+// Archive only GH, never student trajectories. Keep this across Challenge 1.
+let ghArchive = null;
+function sampleGH(now) {
+    if (!introGH || !ghArchive || now < ghArchive.next || ghArchive.path.length >= 301) return;
+    ghArchive.next = now + 1000;
+    ghArchive.path.push([Math.round(introGH.x), Math.round(introGH.y)]);
+}
+
+function sendArchive(p) {
+    sendTo(p.id, {type:'lab_archive', round:espRound, record:ghArchive?.record || null,
+        path:ghArchive?.path || []});
+}
+let nextStandingsAt = 0, espRound = Date.now();
 const MAX_ORBS = 80;
 let orbs = [];
 
@@ -159,6 +235,7 @@ function notify(playerId, message) {
 }
 
 function respawnPlayer(p) {
+    p.espHalf = 0;
     const spawn = randomSpawn();
     p.x = spawn.x;
     p.y = spawn.y;
@@ -169,6 +246,14 @@ function respawnPlayer(p) {
 // Moves the eaten/killed player and tells their client to respawn() (which resets its own score to 0)
 function sendRespawn(p) {
     sendTo(p.id, { type: 'eaten' });
+}
+
+// Only the victim needs this event. Use the connection ID because display
+// codes return to the pool when someone leaves.
+function markLastKiller(victim, killer) {
+    if (adminConfig.cheatLab) {
+        sendTo(victim.id, {type:'esp_last_killer', round:espRound, killerId:killer?.id ?? null});
+    }
 }
 
 function checkChallenge(p) {
@@ -224,10 +309,12 @@ const playerActions = {
         notify(p.id, '');
     },
     reset(p) {
+        if (lab1.active) { lab1.resetPlayer(p); return; }
         p.score = 0;
         p.orbs = 0;
         p.kills = 0;
         p.deaths = 0;
+        markLastKiller(p, null);
         p.completedAt = null;
         p.frozen = false;
         p.frozenUntil = 0;
@@ -260,7 +347,89 @@ function processWithNetworkLag(callback) {
 }
 
 // --- WEBSOCKET CONNECTION HANDLING ---
-wss.on('connection', (ws) => {
+const lab1 = createAuthorityLab({ app, getPlayers: () => players, getOrbs: () => orbs, send: sendTo,
+    getIntro: () => introGH && ({score:introGH.score, kills:introGH.kills, automated:introGH.automated,
+        remaining:Math.max(0, Math.ceil((introGH.endsAt - Date.now())/1000))}),
+    onStage: stage => {
+        if (introGH) {
+            ghArchive.record = {code:'GH', source:'Multiplayer intro', score:introGH.score,
+                kills:introGH.kills, deaths:introGH.deaths};
+            const standings = [...Object.values(players), introGH].sort(rankPlayers);
+            introResult = {rank:standings.indexOf(introGH)+1, total:standings.length,
+                kills:introGH.kills, orbs:introGH.orbs, score:introGH.score};
+        } else introResult = null;
+        introGH = null;
+        adminConfig.cheatLab = false;
+        nextStandingsAt = 0;
+        challenge.active = false;
+        if (stage !== 'off') adminConfig.authority = stage === 'enforce' ? 'server' : 'client';
+    }
+});
+
+function resetEsp(p) {
+    p.labStep = 0;
+    p.ghostBadge = false;
+    p.espLevel = 0;
+    p.espHalf = 0;
+}
+
+function startSharedGame() {
+    // End personal arenas, clear freezes and reset the clients' orb fields.
+    lab1.setStage('off');
+    introResult = null;
+    challenge.finishers = [];
+    const now = Date.now();
+    for (const p of Object.values(players)) {
+        respawnPlayer(p);
+        p.lastEatenTime = now;
+        resetEsp(p);
+    }
+    return now;
+}
+
+app.post('/api/challenge1/intro', (req,res) => {
+    if (req.body?.join === true && !introGH) {
+        const now = startSharedGame();
+        introGH = createGH(randomSpawn(), now);
+        introGH.automated = true;
+        ghArchive = {path:[], next:now};
+        sampleGH(now);
+    } else if (req.body?.join === false) {
+        introGH = null;
+        ghArchive = null;
+    } else return res.status(409).json({error:'Check the current round.'});
+    res.json(lab1.summary());
+});
+
+function replaceOrb(orb) {
+    const replacement = createRandomOrb(orb.id);
+    orbs[orb.id] = replacement;
+    const msg = JSON.stringify({ type:'orb_moved', orb:replacement });
+    for (const client of wss.clients) {
+        if (client.readyState === WebSocket.OPEN && client.bufferedAmount <= SEND_BUFFER_LIMIT) client.send(msg);
+    }
+}
+
+wss.on('connection', (ws, req) => {
+    // Session identity supports reconnects; the global player cap bounds tabs.
+    const origin = req.headers.origin;
+    if (origin && origin !== `http://${req.headers.host}` && origin !== `https://${req.headers.host}`) {
+        ws.close(1008, 'Origin not allowed'); return;
+    }
+    if (!lab1.canAttach(req)) {
+        ws.close(4009, 'Connection expired. Reconnecting...'); return;
+    }
+    if (Object.keys(players).length >= MAX_PLAYERS) {
+        ws.close(1013, 'Server full');
+        return;
+    }
+    ws.on('error', (err) => console.error('[WS] socket error:', err.message));
+
+    const msgBucket = makeBucket(MSG_RATE, MSG_BURST);
+    const orbBucket = makeBucket(ORB_RATE, ORB_BURST);
+    let dropped = 0;
+    let lastFloodNotice = 0;
+
     const playerId = Math.random().toString(36).substring(2, 9);
     const assignedCode = availableCodes.length > 0 ? availableCodes.pop() : "??";
     const spawn = randomSpawn();
@@ -289,24 +458,76 @@ wss.on('connection', (ws) => {
         lastEatenTime: 0,
         prevAngle: null,
         rigidStreak: 0,
-        lastBotAlert: 0
+        lastBotAlert: 0,
+        // --- Cheat Lab progress (highest step finished, 0-3) ---
+        labStep: 0, espLevel: 0, espHalf: 0
     };
 
+    lab1.attach(players[playerId], req);
     console.log(`[Connect] Player joined: ${playerId} (Code: ${assignedCode})`);
 
     ws.send(JSON.stringify({
         type: 'init',
         playerId: playerId,
         code: assignedCode,
-        orbs: orbs
+        orbs: lab1.active ? players[playerId].lab1.orbs : orbs
     }));
 
     ws.on('message', (message) => {
+        // --- FLOOD PROTECTION: drop messages above the per-player rate ---
+        if (!takeToken(msgBucket)) {
+            dropped += 1;
+            if (Date.now() - lastFloodNotice > 5000) {
+                lastFloodNotice = Date.now();
+                console.log(`[FLOOD] Player ${players[playerId] && players[playerId].code} is sending too fast (${dropped} dropped)`);
+                sendTo(playerId, { type: 'alert', message: 'Flood detected: you are sending too many messages. Extra messages are ignored.' });
+            }
+            return;
+        }
         try {
             const data = JSON.parse(message);
+            if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+            // Dedicated, per-participant teaching arena. No legacy mutation path
+            // (score, respawn, PvP, fake pickups or ESP progress) can escape it.
+            if (lab1.active) {
+                lab1.handle(players[playerId], data);
+                return;
+            }
+            if (data.type === 'lab1_update') return;
+            if (data.type === 'esp_upgrade') {
+                const p = players[playerId];
+                if (adminConfig.cheatLab && p && p.labStep >= 2 && data.round === espRound &&
+                    data.level === p.espLevel + 1 && espRewards.valid(data.level, data.values)) {
+                    p.espLevel++;
+                }
+                return;
+            }
+            if (data.type === 'eat_orb' && !takeToken(orbBucket)) return;
+
+            // --- CHEAT LAB progress (not affected by freeze or lag) ---
+            if (data.type === 'lab_progress') {
+                const step = Math.trunc(Number(data.step));
+                const p = players[playerId];
+                if (!adminConfig.cheatLab || !p || (data.round !== undefined && data.round !== espRound)) return;
+                if (step >= 1 && step <= 3 && step > p.labStep) {
+                    p.labStep = step;
+                    if (step === 3) sendArchive(p);
+                    console.log(`[LAB] Player ${p.code} finished step ${step}`);
+                }
+                // Cosmetic discovery only, never a gameplay or scoring privilege.
+                if (p.labStep === 3 && data.round === espRound && data.discovery === 'archive') p.ghostBadge = true;
+                return;
+            }
+
+            // Only accept clean numbers from here on (keeps NaN / huge strings out of the broadcast)
+            const x = cleanNumber(data.x, -WORLD_LIMIT, WORLD_LIMIT);
+            const y = cleanNumber(data.y, -WORLD_LIMIT, WORLD_LIMIT);
+            const score = cleanNumber(data.score, 0, SCORE_LIMIT);
 
             // Wrap incoming client traffic in Block 2 latency & packet loss
+            const sentRound = lab1.round, sentLesson = espRound;
             processWithNetworkLag(() => {
+                if (lab1.active || sentRound !== lab1.round || sentLesson !== espRound) return;
                 const player = players[playerId];
                 if (!player) return;
 
@@ -314,18 +535,33 @@ wss.on('connection', (ws) => {
                 // Exception: after an admin kill, accept the client's own respawn position.
                 if (isFrozen(player)) {
                     if (data.type === 'respawn' && player.frozenReason === 'killed' && !player.frozen) {
-                        if (data.x !== undefined) player.x = player.target_x = data.x;
-                        if (data.y !== undefined) player.y = player.target_y = data.y;
+                        if (x !== undefined) player.x = player.target_x = x;
+                        if (y !== undefined) player.y = player.target_y = y;
                     }
                     return;
                 }
 
+                // Godot handles the local score or respawn immediately on contact.
+                if (introGH && ((data.type === 'got_eaten' && data.eater_id === 'GH') ||
+                    (data.type === 'player_eaten' && data.victim_id === 'GH'))) {
+                    resolveContact(introGH, player, Date.now(), {
+                        spawn:randomSpawn, reward:()=>{}, respawn:respawnPlayer
+                    });
+                    return;
+                }
                 if (data.type === 'update') {
+                    // In ESP the Godot client sends its mouse destination. The tick
+                    // moves this player at the speed earned in the current lesson.
+                    if (adminConfig.cheatLab) {
+                        if (x !== undefined) player.target_x = Math.max(-2000,Math.min(2000,x));
+                        if (y !== undefined) player.target_y = Math.max(-2000,Math.min(2000,y));
+                        return;
+                    }
                     // --- BLOCK 4: RIGID INPUT BOT DETECTOR ---
                     // Must run BEFORE updating player.x / player.y so we compare old vs. new coordinates
-                    if (adminConfig.botDetector && data.x !== undefined && data.y !== undefined) {
-                        const dx = data.x - player.x;
-                        const dy = data.y - player.y;
+                    if (adminConfig.botDetector && x !== undefined && y !== undefined) {
+                        const dx = x - player.x;
+                        const dy = y - player.y;
                         const dist = Math.sqrt(dx * dx + dy * dy);
 
                         if (dist > 2) {
@@ -339,7 +575,7 @@ wss.on('connection', (ws) => {
 
                             if (player.rigidStreak >= 15 && Date.now() - player.lastBotAlert > 5000) {
                                 player.lastBotAlert = Date.now();
-                                console.log(`[BOT DETECTOR] Flagged Player ${player.code} (${playerId}) — Zero-variance robotic pathing!`);
+                                console.log(`[BOT DETECTOR] Flagged Player ${player.code} (${playerId}) â€” Zero-variance robotic pathing!`);
                                 ws.send(JSON.stringify({
                                     type: 'alert',
                                     message: `[BOT DETECTOR] Player ${player.code} flagged for robotic straight-line movement!`
@@ -351,37 +587,39 @@ wss.on('connection', (ws) => {
                         player.prevAngle = null;
                     }
 
-                    if (data.x !== undefined) {
-                        player.x = data.x;
-                        player.target_x = data.x;
+                    if (x !== undefined) {
+                        player.x = x;
+                        player.target_x = x;
                     }
-                    if (data.y !== undefined) {
-                        player.y = data.y;
-                        player.target_y = data.y;
+                    if (y !== undefined) {
+                        player.y = y;
+                        player.target_y = y;
                     }
 
                     // SCORE AUTHORITY SWITCH
                     if (adminConfig.authority === 'client') {
                         // EXPLOITABLE: Server blindly trusts whatever score the client sends
-                        if (data.score !== undefined) player.score = data.score;
+                        if (score !== undefined) player.score = Math.trunc(score);
                     }
                 }
                 else if (data.type === 'respawn') {
                     player.score = 0;
-                    if (data.x !== undefined) player.x = data.x;
-                    if (data.y !== undefined) player.y = data.y;
+                    player.espHalf = 0;
+                    if (x !== undefined) player.x = player.target_x = x;
+                    if (y !== undefined) player.y = player.target_y = y;
                 }
                 else if (data.type === 'player_eaten') {
                     // Larger player reports eating a smaller player
-                    const victim = Object.values(players).find(p => p.code === data.victim_id);
+                    const victim = Object.values(players).find(p => p.code === String(data.victim_id).slice(0, 4));
                     if (victim && !isFrozen(victim) && Date.now() - (victim.lastEatenTime || 0) > 1000) {
-                        if (adminConfig.authority === 'client' || player.score > victim.score) {
+                        if ((!adminConfig.cheatLab && adminConfig.authority === 'client') || player.score > victim.score) {
                             victim.lastEatenTime = Date.now();
                             const gained = Math.max(1, victim.score);
                             player.score += gained;
                             player.kills += 1;
                             victim.score = 0;
                             victim.deaths += 1;
+                            markLastKiller(victim, player);
                             respawnPlayer(victim);
 
                             // Notify the victim's client directly so it triggers respawn()
@@ -391,15 +629,16 @@ wss.on('connection', (ws) => {
                 }
                 else if (data.type === 'got_eaten') {
                     // Smaller player reports getting eaten (handles inactive/throttled eater browser tabs)
-                    const eater = Object.values(players).find(p => p.code === data.eater_id);
+                    const eater = Object.values(players).find(p => p.code === String(data.eater_id).slice(0, 4));
                     if (eater && !isFrozen(eater) && Date.now() - (player.lastEatenTime || 0) > 1000) {
-                        if (adminConfig.authority === 'client' || eater.score > player.score) {
+                        if ((!adminConfig.cheatLab && adminConfig.authority === 'client') || eater.score > player.score) {
                             player.lastEatenTime = Date.now();
                             const gained = Math.max(1, player.score);
                             eater.score += gained;
                             eater.kills += 1;
                             player.score = 0;
                             player.deaths += 1;
+                            markLastKiller(player, eater);
                             respawnPlayer(player);
 
                             // Notify eater so client-authoritative mode doesn't overwrite the reward
@@ -408,12 +647,26 @@ wss.on('connection', (ws) => {
                     }
                 }
                 else if (data.type === 'eat_orb') {
+                    if (adminConfig.cheatLab) {
+                        const orb = Number.isInteger(data.orb_id) && orbs[data.orb_id];
+                        if (!orb) return;
+                        // Allow for the player's radius and interpolation behind the server.
+                        const reach = 120 + 32 * Math.sqrt(player.score / 25);
+                        if (Math.hypot(orb.x-player.x,orb.y-player.y)>reach) {
+                            sendTo(player.id,{type:'orb_moved',orb});
+                            return;
+                        }
+                        player.orbs++;
+                        player.score = Math.min(SCORE_LIMIT, player.score + espRewards.orbPoints(player,orb.val));
+                        replaceOrb(orb);
+                        return;
+                    }
                     // --- ORB COUNT (scoreboard + challenge 1) ---
                     let orbGain = 1;
                     if (challenge.orbCountMode === 'amount' && adminConfig.authority === 'client') {
                         // EXPLOITABLE: trust the client's claimed amount
-                        const claimed = Math.trunc(Number(data.amount));
-                        orbGain = Number.isFinite(claimed) ? claimed : 1;
+                        const claimed = cleanNumber(data.amount, -SCORE_LIMIT * 10, SCORE_LIMIT * 10);
+                        orbGain = claimed !== undefined ? Math.trunc(claimed) : 1;
                     }
                     player.orbs += orbGain;
 
@@ -426,13 +679,7 @@ wss.on('connection', (ws) => {
                         const orbId = Number(data.orb_id);
                         const idx = orbs.findIndex(o => o.id === orbId);
                         if (idx !== -1) {
-                            orbs[idx] = createRandomOrb(orbId);
-                            const msg = JSON.stringify({ type: 'orb_moved', orb: orbs[idx] });
-                            wss.clients.forEach((client) => {
-                                if (client.readyState === WebSocket.OPEN) {
-                                    client.send(msg);
-                                }
-                            });
+                            replaceOrb(orbs[idx]);
                         }
                     }
 
@@ -446,6 +693,7 @@ wss.on('connection', (ws) => {
 
     ws.on('close', () => {
         const player = players[playerId];
+        lab1.detach(player);
         if (player && player.code !== "??") {
             availableCodes.push(player.code);
         }
@@ -457,15 +705,31 @@ wss.on('connection', (ws) => {
 
 // --- GAME TICK LOOP (20 Hz / Every 50ms) ---
 setInterval(() => {
+    if (introGH && Date.now() >= introGH.endsAt) lab1.setStage('observe');
+    if (lab1.active) {
+        for (const id of Object.keys(players)) {
+            if (!lab1.shouldSnapshot(players[id])) continue;
+            const ws = playerSockets[id];
+            if (ws?.readyState === WebSocket.OPEN && ws.bufferedAmount <= 16 * 1024) {
+                ws.send(JSON.stringify(lab1.snapshot(players[id], adminConfig)));
+            }
+        }
+        return;
+    }
     // End the challenge when its timer runs out
     if (challenge.active && Date.now() >= challenge.endsAt) {
         challenge.active = false;
         console.log(`[CHALLENGE] Time is up. ${challenge.finishers.length} finisher(s).`);
     }
 
+    // Cheat Lab: the dumper catches up with a game patch after a delay
+    if (adminConfig.dumperVersion < adminConfig.gameVersion && Date.now() >= dumperReadyAt) {
+        adminConfig.dumperVersion = adminConfig.gameVersion;
+        console.log(`[LAB] Dumper updated to v${adminConfig.dumperVersion}`);
+    }
+
     // Process server-side player movement if authority is set to "server"
-    if (adminConfig.authority === 'server') {
-        const speed = 200 * 0.05; // 200 px/sec * 0.05s tick interval = 10 px per tick
+    if (adminConfig.cheatLab || adminConfig.authority === 'server') {
 
         for (let id in players) {
             const p = players[id];
@@ -475,6 +739,8 @@ setInterval(() => {
             const dist = Math.sqrt(dx * dx + dy * dy);
 
             if (dist > 5) {
+                const factor = adminConfig.cheatLab ? espRewards.speed(p.espLevel) : 1;
+                const speed = Math.min(dist,200 * factor * 0.05);
                 p.x += (dx / dist) * speed;
                 p.y += (dy / dist) * speed;
             }
@@ -482,6 +748,16 @@ setInterval(() => {
     }
 
     const publicPlayers = {};
+    if (introGH) {
+        stepGH(introGH, Object.values(players), orbs, Date.now(), {
+            spawn: randomSpawn, collect: replaceOrb,
+            respawn: p => { respawnPlayer(p); sendRespawn(p); },
+            reward: p => sendTo(p.id, {type:'gh_reward',score:p.score})
+        });
+        sampleGH(Date.now());
+        publicPlayers.__ghost = { id:'__ghost', code:'GH', x:Math.round(introGH.x),
+            y:Math.round(introGH.y), score:introGH.score, frozen:false };
+    }
     for (const id in players) {
         const p = players[id];
         publicPlayers[id] = {
@@ -490,19 +766,36 @@ setInterval(() => {
             x: Math.round(p.x),
             y: Math.round(p.y),
             score: p.score,
+            espLevel: adminConfig.cheatLab ? p.espLevel : undefined,
             frozen: isFrozen(p)
         };
     }
 
+    // Share only the projector's top ten and public stats, four times a second.
+    const match = introGH ? 'intro' : adminConfig.cheatLab ? 'esp' : undefined;
+    let standings;
+    if (match && Date.now() >= nextStandingsAt) {
+        nextStandingsAt = Date.now() + 250;
+        const entrants = Object.values(players);
+        if (introGH) entrants.push(introGH);
+        standings = entrants.sort(rankPlayers).slice(0, 10)
+            .map(({code, score, kills, deaths, ghostBadge}) => ({code, score, kills, deaths,
+                ghostBadge:adminConfig.cheatLab && ghostBadge || undefined}));
+    }
+    const round = lab1.round, lesson = espRound;
     const payload = JSON.stringify({
         type: 'state',
+        match, standings, espRound: adminConfig.cheatLab ? espRound : undefined,
         players: publicPlayers,
-        config: adminConfig
+        config: adminConfig.cheatLab ? {...adminConfig,authority:'server',prediction:false} : adminConfig
     });
 
     // Broadcast state to all clients
     wss.clients.forEach((client) => {
         if (client.readyState === WebSocket.OPEN) {
+            // A client that can't keep up (slow tab / network) skips snapshots instead of piling up memory
+            if (client.bufferedAmount > SEND_BUFFER_LIMIT) return;
+
             // Simulate Outbound Packet Loss
             if (adminConfig.packetLoss > 0 && Math.random() < (adminConfig.packetLoss / 100)) {
                 return;
@@ -511,7 +804,7 @@ setInterval(() => {
             // Simulate Outbound Latency
             if (adminConfig.latency > 0) {
                 setTimeout(() => {
-                    if (client.readyState === WebSocket.OPEN) {
+                    if (round === lab1.round && lesson === espRound && client.readyState === WebSocket.OPEN) {
                         client.send(payload);
                     }
                 }, adminConfig.latency);
@@ -524,8 +817,16 @@ setInterval(() => {
 
 // --- ADMIN API ENDPOINTS (all behind adminAuth, see app.use('/api', adminAuth) above) ---
 app.post('/api/config', (req, res) => {
+    if (req.body.cheatLab === true && !adminConfig.cheatLab) {
+        startSharedGame();
+        espRound++;
+    } else if (lab1.active && req.body.authority === 'server' && lab1.stage !== 'enforce') {
+        lab1.setStage('enforce');
+    }
     // Only accept known keys so the config can't be polluted with arbitrary fields
+    if (req.body.cheatLab === false && adminConfig.cheatLab) espRound++;
     for (const key of CONFIG_KEYS) {
+        if (key === 'gameVersion' || key === 'dumperVersion') continue; // use /api/lab/* for these
         if (req.body[key] !== undefined) adminConfig[key] = req.body[key];
     }
     console.log('[Admin Update]', adminConfig);
@@ -580,18 +881,26 @@ app.get('/api/scoreboard', (req, res) => {
         frozen: isFrozen(p),
         frozenReason: isFrozen(p) ? p.frozenReason : null,
         completed: !!p.completedAt,
+        labStep: p.labStep,
+        ghostBadge: adminConfig.cheatLab && !!p.ghostBadge,
+        challenge1: p.lab1 ? { completed: p.lab1.completed, pickups: p.lab1.pickups, counts: p.lab1.counts } : null,
         joinedAt: p.joinedAt
     }));
 
+    const playerCount = list.length;
+    if (introGH) list.push({...introGH, frozen:false, labStep:0});
     // Rank by kills, then orbs, then score
-    list.sort((a, b) => (b.kills - a.kills) || (b.orbs - a.orbs) || (b.score - a.score));
+    list.sort(rankPlayers);
 
     res.json({
         serverTime: Date.now(),
-        playerCount: list.length,
-        authority: adminConfig.authority,
+        playerCount,
+        introEndsAt: introGH?.endsAt, introResult,
+        cheatLab: adminConfig.cheatLab,
+        authority: adminConfig.cheatLab ? 'server' : adminConfig.authority,
         players: list,
-        challenge: challengeSummary()
+        challenge: challengeSummary(),
+        challenge1: { active: lab1.active, stage: lab1.stage, round: lab1.round }
     });
 });
 
@@ -623,6 +932,7 @@ app.post('/api/players/:id/:action', (req, res) => {
 
 // --- CHALLENGE 1 CONTROLS ---
 app.post('/api/challenge/start', (req, res) => {
+    if (introGH) return res.status(409).json({error:'End the shared round first.'});
     const body = req.body || {};
     const target = Math.trunc(Number(body.target));
     const durationSec = Math.trunc(Number(body.durationSec));
@@ -652,10 +962,59 @@ app.post('/api/challenge/stop', (req, res) => {
     res.json({ success: true, challenge: challengeSummary() });
 });
 
+// --- CHEAT LAB CONTROLS ---
+function labSummary() {
+    return {
+        gameVersion: adminConfig.gameVersion,
+        dumperVersion: adminConfig.dumperVersion,
+        dumperReadyInMs: Math.max(0, dumperReadyAt - Date.now()),
+        cheatLab: adminConfig.cheatLab
+    };
+}
+
+app.get('/api/lab', (req, res) => res.json(labSummary()));
+
+// A teacher can rehearse without starting or resetting a class round.
+app.get('/esp-test.html', adminAuth, (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (adminConfig.cheatLab) return res.sendFile(path.join(__dirname, 'public', 'index.html'));
+    require('node:fs').readFile(path.join(__dirname, 'test', 'esp-preview.html'), 'utf8', (err, html) => {
+        if (err) return next(err);
+        res.type('html').send(html.replaceAll('src="../public/', 'src="/'));
+    });
+});
+
+// "Patch game": every client rebuilds its memory with a new layout; the dumper lags behind
+app.post('/api/lab/patch', (req, res) => {
+    espRound++;
+    const delaySec = cleanNumber((req.body || {}).dumperDelaySec, 0, 1800);
+    adminConfig.gameVersion += 1;
+    Object.values(players).forEach(resetEsp);
+    dumperReadyAt = Date.now() + (delaySec === undefined ? 180 : delaySec) * 1000;
+    console.log(`[LAB] Game patched to v${adminConfig.gameVersion}`);
+    res.json({ success: true, lab: labSummary() });
+});
+
+app.post('/api/lab/release-dumper', (req, res) => {
+    dumperReadyAt = 0;
+    adminConfig.dumperVersion = adminConfig.gameVersion;
+    res.json({ success: true, lab: labSummary() });
+});
+
+app.post('/api/lab/reset', (req, res) => {
+    espRound++;
+    adminConfig.gameVersion = 1;
+    adminConfig.dumperVersion = 1;
+    dumperReadyAt = 0;
+    Object.values(players).forEach(resetEsp);
+    res.json({ success: true, lab: labSummary() });
+});
+
 // Start server
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => {
-    console.log(`Workshop server running at http://localhost:${PORT}`);
+server.listen(PORT, process.env.HOST || '0.0.0.0', () => {
+    console.log(`Workshop server running at http://localhost:${server.address().port}`);
     console.log(`Admin switchboard: http://localhost:${PORT}/admin.html`);
     console.log(`Scoreboard:        http://localhost:${PORT}/scoreboard.html`);
+    if (!process.env.ADMIN_PASS) console.log(`Admin login: ${ADMIN_USER} / ${ADMIN_PASS}`);
 });

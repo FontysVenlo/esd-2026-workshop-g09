@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESP workshop · local preview</title>
+<style>
+    body { margin:0; overflow:hidden; background:#141c20; font:14px Arial,sans-serif; color:#d5e0dc }
+    header { position:fixed; top:14px; left:18px; font-size:13px }
+    header b { color:#89e9b5; margin-right:12px }
+    #scene { position:fixed; inset:0; }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<header><b>ESP workshop</b>Local preview · sample data · F2 toggles the editor</header>
+<script src="../public/race-course.js"></script>
+<script src="../public/workshop-expressions.js"></script>
+<script src="../public/esp-rewards.js"></script><script src="../public/esp-workshop.js"></script>
+<script>
+    // Offline UI fixture. No game connection, admin credentials or persistent lesson data.
+    const demoStore = new Map([['workshop.esp',JSON.stringify({round:0,part:4,unlocked:4,done:true})]]);
+    Object.defineProperty(window,'sessionStorage',{value:{
+        getItem:key=>demoStore.get(key), setItem:(key,value)=>demoStore.set(key,value)
+    }});
+    let receive;
+    window.GameNet = {onMessage:fn=>receive=fn,sendLabProgress(){},
+        sendEspUpgrade(round,level,values){
+            if(level===player.espLevel+1 && EspRewards.valid(level,values)) player.espLevel=level;
+            return true;
+        }};
+    window.player={x:0,y:0,score:9,code:'A1',espLevel:0,espHalf:0};
+    const people={self:player,b:{code:'B2',x:-350,y:-180,score:4},
+        c:{code:'C3',x:-470,y:140,score:15},d:{code:'D4',x:-130,y:220,score:6}};
+    const orbs=Array.from({length:44},(_,id)=>({id,x:(id*731)%1400-700,y:(id*173)%800-400,val:1}));
+    const scene=document.getElementById('scene'),ctx=scene.getContext('2d');
+    let pointer=null;
+    scene.addEventListener('pointermove',e=>{pointer={x:e.clientX,y:e.clientY};});
+    scene.addEventListener('pointerleave',()=>{pointer=null;});
+    function movePreview() {
+        if(!pointer || document.getElementById('cheatlab').style.display!=='none') return;
+        const dx=pointer.x-innerWidth/2,dy=pointer.y-innerHeight/2,d=Math.hypot(dx,dy);
+        if(d>10) {
+            const step=10*EspRewards.speed(player.espLevel);
+            player.x=Math.max(-2000,Math.min(2000,player.x+step*dx/d));
+            player.y=Math.max(-2000,Math.min(2000,player.y+step*dy/d));
+        }
+        for(const o of orbs) {
+            if(Math.hypot(o.x-player.x,o.y-player.y)>24+Math.sqrt(player.score)*5) continue;
+            player.score+=EspRewards.orbPoints(player,o.val);
+            o.x=Math.round(Math.random()*2000-1000);
+            o.y=Math.round(Math.random()*1200-600);
+            receive({type:'orb_moved',orb:o});
+        }
+    }
+    function previewFrame(){
+        movePreview();
+        people.b.x=Math.round(-350+Math.sin(Date.now()/1400)*75);
+        receive({type:'state',players:people,match:'esp',espRound:0,config:{cheatLab:true},
+            standings:Object.values(people).sort((a,b)=>b.score-a.score).map(p=>({...p,kills:0,deaths:0}))});
+        if(scene.width!==innerWidth || scene.height!==innerHeight) {
+            scene.width=innerWidth;scene.height=innerHeight;
+        }
+        ctx.clearRect(0,0,innerWidth,innerHeight);
+        const scale=Math.min(innerWidth/1152,innerHeight/648)/(1+Math.sqrt(player.score/25)*.4);
+        function dot(p,r,color){
+            const x=innerWidth/2+(p.x-player.x)*scale,y=innerHeight/2+(p.y-player.y)*scale;
+            ctx.fillStyle=color;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();
+            if(p.code){
+                ctx.fillStyle='#dae5e5';ctx.textAlign='center';ctx.font='bold 14px Arial';
+                ctx.fillText(p===player?'You · '+p.score:p.code,x,y+r+19);
+            }
+        }
+        for(const o of orbs) dot(o,4,'#537974');
+        for(const p of Object.values(people)) dot(p,(20+Math.sqrt(p.score)*5)*scale,p===player?'#4cba92':'#426998');
+    }
+</script>
+<script src="../public/cheatlab.js"></script>
+<script>
+    document.addEventListener('DOMContentLoaded',()=>{
+        receive({type:'init',playerId:'self',orbs});
+        previewFrame();
+        receive({type:'esp_last_killer',round:0,killerId:'c'});
+        receive({type:'lab_archive',round:0,record:null,path:[]});
+        setInterval(previewFrame,50);
+        document.getElementById('cheatlab-btn').click();
+        document.getElementById('cheatlab').style.top='38px';
+    });
+</script>
+</body></html>

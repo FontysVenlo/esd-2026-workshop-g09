@@ -40,11 +40,15 @@
         .badge.done { background: #1b5e20; color: #c8e6c9; }
         .badge.killed { background: #4a148c; color: #e1bee7; }
         .actions { white-space: nowrap; }
+        .lab { white-space: nowrap; font-size: 14px; }
+        .lab span { display: inline-block; width: 22px; height: 22px; line-height: 22px; text-align: center; border-radius: 50%; margin-right: 3px; background: #2a2a2a; color: #777; }
+        .lab span.on { background: #2e7d32; color: #fff; }
         .finishers { margin: 8px 0 0; padding-left: 20px; }
         .muted { color: #888; font-size: 14px; }
         .error { color: #ff8a80; font-size: 14px; }
         body.present .admin-only { display: none !important; }
     </style>
+<script src="/admin-session.js"></script>
 </head>
 <body>
 
@@ -59,8 +63,13 @@
     </div>
 </div>
 
-<div class="card">
-    <h2>Challenge 1: reach <span id="targetLabel">9999</span> orbs</h2>
+<div class="card" id="lab1Summary" hidden>
+    <h2>Challenge 1: Client messages &amp; auto-collect</h2>
+    <p id="lab1StageName"></p>
+    <p class="muted">Green players completed this stage and can keep practising. <a href="/admin.html">Change environment</a></p>
+</div>
+<div class="card" id="legacyChallenge">
+    <h2>Optional legacy orb challenge: reach <span id="targetLabel">9999</span> orbs</h2>
     <div class="row admin-only">
         <label>Target <input type="number" id="target" value="9999" min="1"></label>
         <label>Time (s) <input type="number" id="duration" value="300" min="10"></label>
@@ -105,11 +114,12 @@
                 <th class="num">Orbs</th>
                 <th class="num">Score</th>
                 <th class="num">Deaths</th>
+                <th>Challenge 1 / ESP</th>
                 <th class="admin-only">Actions</th>
             </tr>
         </thead>
         <tbody id="rows">
-            <tr><td colspan="7" class="muted">Waiting for players…</td></tr>
+            <tr><td colspan="8" class="muted">Waiting for players…</td></tr>
         </tbody>
     </table>
 </div>
@@ -129,7 +139,7 @@ function esc(s) {
 
 async function api(url, body) {
     try {
-        const res = await fetch(url, {
+        const res = await adminFetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body || {})
@@ -169,23 +179,33 @@ function fmtTime(ms) {
 
 function statusBadge(p) {
     let html = '';
-    if (p.completed) html += '<span class="badge done">challenge done</span>';
+    if (p.ghostBadge) html += '<span class="badge" style="background:#523679;color:#f0dfff">👻 Ghost</span>';
+    if (p.completed || latest?.challenge1?.active && p.challenge1?.completed) html += '<span class="badge done">stage done</span>';
     if (p.frozen) {
         if (p.frozenReason === 'killed') html += '<span class="badge killed">respawning</span>';
+        else if (p.frozenReason === 'bot') html += '<span class="badge frozen">bot detected</span>';
         else html += '<span class="badge frozen">frozen</span>';
     }
     return html;
 }
 
 function render(data) {
-    document.getElementById('playerCount').textContent = data.playerCount;
+    const activeLab1 = data.challenge1?.active;
+    document.getElementById('lab1Summary').hidden = !activeLab1;
+    document.getElementById('legacyChallenge').hidden = !!activeLab1 || !!data.introEndsAt || data.cheatLab;
+    document.getElementById('lab1StageName').textContent = `Environment: ${data.challenge1?.stage || 'hidden'} · round ${data.challenge1?.round || 0}`;
+    if (data.introResult) {
+        const r = data.introResult;
+        document.getElementById('lab1StageName').textContent = 'GH finished #' + r.rank + ' of ' + r.total + ' with ' + r.kills + ' kills and ' + r.orbs + ' orbs.';
+    }
+    document.getElementById('playerCount').textContent = data.players.length;
     document.getElementById('authority').textContent = `Authority: ${data.authority}`;
 
     const c = data.challenge;
     document.getElementById('targetLabel').textContent = c.target;
 
     const rows = data.players.map((p, i) => {
-        const cls = [p.completed ? 'completed' : '', p.frozen ? 'frozen' : ''].join(' ');
+        const cls = [p.completed || activeLab1 && p.challenge1?.completed ? 'completed' : '', p.frozen ? 'frozen' : ''].join(' ');
         const freezeBtn = p.frozen && p.frozenReason !== 'killed'
             ? `<button class="small" onclick="playerAction('${esc(p.id)}','unfreeze')">Unfreeze</button>`
             : `<button class="small warn" onclick="playerAction('${esc(p.id)}','freeze')">Freeze</button>`;
@@ -196,17 +216,18 @@ function render(data) {
             <td class="num">${p.orbs}</td>
             <td class="num">${esc(p.score)}</td>
             <td class="num">${p.deaths}</td>
+            <td class="lab">${activeLab1 ? `${p.challenge1?.pickups || 0} collected` : [1, 2, 3].map(n => `<span class="${(p.labStep || 0) >= n ? 'on' : ''}">${n}</span>`).join('')}</td>
             <td class="actions admin-only">
-                <button class="small danger" onclick="playerAction('${esc(p.id)}','kill')">Kill</button>
+                ${p.bot ? 'Computer' : `<button class="small danger" onclick="playerAction('${esc(p.id)}','kill')">Kill</button>
                 ${freezeBtn}
                 <button class="small" onclick="playerAction('${esc(p.id)}','reset')">Reset</button>
-                <button class="small" onclick="if(confirm('Disconnect ${esc(p.code)}?')) playerAction('${esc(p.id)}','kick')">Kick</button>
+                <button class="small" onclick="if(confirm('Disconnect ${esc(p.code)}?')) playerAction('${esc(p.id)}','kick')">Kick</button>`}
             </td>
         </tr>`;
     });
     document.getElementById('rows').innerHTML = rows.length
         ? rows.join('')
-        : '<tr><td colspan="7" class="muted">Waiting for players…</td></tr>';
+        : '<tr><td colspan="8" class="muted">Waiting for players…</td></tr>';
 
     const f = c.finishers;
     document.getElementById('finishersBox').innerHTML = f.length
@@ -218,19 +239,21 @@ function render(data) {
 
 function tickCountdown() {
     const el = document.getElementById('countdown');
-    if (!latest || !latest.challenge.active) {
+    if (latest?.challenge1?.active) { el.textContent = latest.challenge1.stage.toUpperCase(); el.style.fontSize = '20px'; el.className = 'countdown'; return; }
+    el.style.fontSize = '';
+    if (!latest || (!latest.introEndsAt && !latest.challenge.active)) {
         el.textContent = latest && latest.challenge.startedAt ? 'ENDED' : '--:--';
         el.className = 'countdown idle';
         return;
     }
-    const remaining = latest.challenge.endsAt - (Date.now() + clockOffset);
+    const remaining = (latest.introEndsAt || latest.challenge.endsAt) - (Date.now() + clockOffset);
     el.textContent = fmtTime(remaining);
     el.className = 'countdown' + (remaining < 60000 ? ' low' : '');
 }
 
 async function refresh() {
     try {
-        const res = await fetch('/api/scoreboard', { cache: 'no-store' });
+        const res = await adminFetch('/api/scoreboard', { cache: 'no-store' });
         if (!res.ok) throw new Error(res.status);
         latest = await res.json();
         clockOffset = latest.serverTime - Date.now();

@@ -3,7 +3,10 @@
   "version": "1.0.0",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test test/*.test.js",
+    "prestart": "node prepare-assets.js",
+    "pretest": "node prepare-assets.js"
   },
   "dependencies": {
     "compression": "^1.8.2",

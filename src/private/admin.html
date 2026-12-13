@@ -10,12 +10,57 @@
         label { display: block; margin: 10px 0; font-size: 16px; }
         input[type="range"] { width: 100%; margin-top: 5px; }
         .status { font-weight: bold; color: #FF9800; }
+        button { background: #2f2f2f; color: #fff; border: 1px solid #555; border-radius: 6px; padding: 6px 12px; font-size: 14px; cursor: pointer; margin-right: 6px; }
+        button.warn { background: #7a5a00; border-color: #c79100; }
+        table.key { border-collapse: collapse; font-family: monospace; font-size: 15px; margin-top: 10px; }
+        table.key th, table.key td { text-align: left; padding: 9px 16px 9px 0; white-space: nowrap; border-bottom: 1px solid #444; }
+        table.key th { font-size: 13px; color: #aaa; }
+        table.key { width: 100%; font-size: 14px; }
     </style>
+<script src="/admin-session.js"></script>
 </head>
 <body>
 
-    <h1>🎮 Workshop Admin Switchboard</h1>
+    <h1>Workshop controls</h1>
     <p>Live controls for the lecture projector. &middot; <a href="/scoreboard.html" style="color:#4CAF50">Open scoreboard</a></p>
+
+    <div class="card">
+        <div id="introControls">
+            <h2>Multiplayer intro</h2>
+            <button id="joinGH" onclick="lab1Request('intro', {join:true})">Start game with automated GH</button>
+            <p>Everyone starts at zero. Hold Tab for the top 10. Challenge 1 opens after five minutes.</p>
+        </div>
+        <p id="lab1Status" class="status">Loading...</p>
+    </div>
+    <div class="card">
+        <h2>Challenge 1: Race GH and build an auto-looter</h2>
+        <p>Start the full lesson once. Each student works through five parts independently. Changing the activity resets progress and keeps their code.</p>
+        <label>Class activity
+            <select id="lab1Stage">
+                <option value="off">Off - normal game</option>
+                <option value="observe">Full lesson (Parts 1–5)</option>
+                <option value="bot">Skip to coding (Parts 3–5)</option>
+                <optgroup label="Optional teacher exercises">
+                    <option value="speed">Make the bot faster</option>
+                    <option value="explore">Compare game messages</option>
+                    <option value="enforce">Test the server fix</option>
+                </optgroup>
+            </select>
+        </label>
+        <button onclick="setLab1Stage()">Start selected step</button>
+        <button onclick="lab1Request('reset', {})">Restart this step for everyone</button>
+        <button onclick="resumePlayers()">Unfreeze all players</button>
+        <p>On the 30th auto-looted orb in Part 5, the server freezes that player and shows the patch notes. Enable Challenge 2 when the class is ready.</p>
+        <div style="overflow:auto"><table class="key" id="lab1Players"></table></div>
+        <details><summary>Recent game events</summary><pre id="lab1Events" style="white-space:pre-wrap;max-height:230px;overflow:auto"></pre></details>
+        <details><summary>Teacher guide and answers</summary>
+            <p>1. Race GH once. Finishing behind GH counts.</p>
+            <p>2. Collect orbs freely. Horizontal movement changes x. Vertical movement changes y.</p>
+            <p>3. Choose the closest orb and draw a coloured line to it.</p>
+            <p>4. Move one step toward the chosen orb. A pickup unlocks Part 5.</p>
+            <p>5. Both functions run together. The freeze is a scripted teaching moment. Ask how reading and drawing could affect gameplay without moving the player.</p>
+        </details>
+    </div>
 
     <div class="card">
         <h2>Block 1: Architecture</h2>
@@ -53,8 +98,134 @@
         <label><input type="checkbox" id="botDetector" onchange="updateConfig()"> Enable Bot Detector (Rigid Input Check)</label>
     </div>
 
+    <div class="card">
+        <h2>Challenge 2: Cheat Lab (memory &amp; ESP)</h2>
+        <form action="/esp-test.html" target="_blank" rel="noopener">
+            <button type="submit">Skip all → Test Part 3</button>
+        </form>
+        <p>Opens the congratulations panel in a new tab. Choose More challenge? to test the eight optional levels. Uses sample players when ESP is off.</p>
+        <label><input type="checkbox" id="cheatLab" onchange="updateConfig(this)"> Start human-only multiplayer ESP (F2)</label>
+        <p>Starts a fresh game without GH or freezes. Hold Tab in the final step for the top 10. Each bonus level adds 10% speed and 0.5× orb points. During ESP the server controls movement and scoring with prediction off.</p>
+        <p>Game version <span id="gameVersion" class="status">1</span>  |  dumper knows <span id="dumperVersion" class="status">1</span> <span id="dumperEta"></span></p>
+        <label>Dumper delay after a patch (seconds): <input type="number" id="dumperDelay" value="180" min="0" max="1800" style="width:80px"></label>
+        <button class="warn" onclick="labAction('patch', { dumperDelaySec: Number(document.getElementById('dumperDelay').value) })">Patch game (shuffle offsets)</button>
+        <button onclick="labAction('release-dumper')">Release dumper now</button>
+        <button onclick="if (confirm('Back to version 1 and clear everyone\'s lab progress?')) labAction('reset')">Reset lab</button>
+        <div style="margin-top:14px">Answer key for the current version:</div>
+        <table class="key" id="answerKey"></table>
+    </div>
+
+<script>window.CHEATLAB_ADMIN = true;</script>
+<script src="/cheatlab.js"></script>
 <script>
-async function updateConfig() {
+const CONTROL_IDS = ['authority', 'latency', 'packetLoss', 'prediction', 'interpolation', 'cheat_access', 'botDetector', 'cheatLab'];
+
+let lastLab1Round = -1;
+function renderLab1(data) {
+    document.getElementById('joinGH').disabled = !!data.intro;
+    const step = data.stages.find(s => s.id === data.stage);
+    document.getElementById('lab1Status').textContent = data.stage === 'off'
+        ? 'Shared game | ' + data.players.length + ' connected | ' + (data.intro ? data.intro.remaining + 's left | GH score ' + data.intro.score + ', kills ' + data.intro.kills : 'Humans only')
+        : `Running: ${step?.title || data.stage} | ${data.players.length} player(s) connected`;
+    if (data.round !== lastLab1Round) {
+        document.getElementById('lab1Stage').value = data.stage;
+        lastLab1Round = data.round;
+        loadConfig();
+    }
+    const table = document.getElementById('lab1Players');
+    table.replaceChildren();
+    if (data.stage === 'off') {
+        document.getElementById('lab1Events').textContent = '';
+        return;
+    }
+    const header = document.createElement('tr');
+    for (const text of ['Player', 'Track', 'Checkpoints', 'Race time', 'Score', 'Status', 'Movement', 'Faster moves: allowed / blocked', 'Score edits: allowed / blocked']) {
+        const th = document.createElement('th'); th.textContent = text; header.append(th);
+    }
+    table.append(header);
+    for (const p of data.players) {
+        const row = document.createElement('tr'), c = p.counts || {};
+        for (const text of [p.code, p.field ? 'Free play' : (p.layout || 0) + 1, p.field ? p.pickups+' orbs' : `${p.next || 0}/4`,
+            p.finishMs == null ? (p.field ? '—' : 'Not finished') : (p.finishMs/1000).toFixed(2)+'s', p.score,
+            p.frozenReason === 'bot' ? 'Bot flagged' : p.frozen ? 'Paused by teacher' : p.completed ? 'Complete' : 'Playing',
+            p.reportedControl === 'auto' ? 'Auto-loot '+p.autoPickups+'/30' : p.reportedControl === 'bot' ? 'Bot' : 'Mouse',
+            `${c.speedAccepted || 0} / ${c.speedLimited || 0}`, `${c.scoreAccepted || 0} / ${c.scoreRejected || 0}`]) {
+            const cell = document.createElement('td'); cell.textContent = text; row.append(cell);
+        }
+        table.append(row);
+    }
+    document.getElementById('lab1Events').textContent = data.events.slice(-30).reverse().map(e => `${new Date(e.at).toLocaleTimeString()}  ${e.code}  ${e.kind}: ${e.detail}`).join('\n') || 'No observations yet.';
+}
+async function refreshLab1() {
+    try { const response = await adminFetch('/api/challenge1', { cache: 'no-store' }); if (response.ok) renderLab1(await response.json()); }
+    catch (e) { document.getElementById('lab1Status').textContent = 'Challenge 1 connection unavailable.'; }
+}
+async function lab1Request(action, body) {
+    try {
+        const response = await adminFetch('/api/challenge1/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        if (!response.ok) throw new Error('Stage update rejected');
+        renderLab1(await response.json());
+    } catch (e) { document.getElementById('lab1Status').textContent = e.message; }
+}
+async function resumePlayers() {
+    try {
+        const response = await adminFetch('/api/players/all/unfreeze', { method: 'POST' });
+        if (!response.ok) throw new Error('Could not unfreeze players.');
+        refreshLab1();
+    } catch (e) { document.getElementById('lab1Status').textContent = e.message; }
+}
+function setLab1Stage() { lab1Request('stage', { stage: document.getElementById('lab1Stage').value }); }
+refreshLab1();
+setInterval(refreshLab1, 2000);
+
+// Show the server's real settings on load (otherwise the first click would reset everything else)
+async function loadConfig() {
+    const cfg = await (await adminFetch('/api/config')).json();
+    for (const id of CONTROL_IDS) {
+        const el = document.getElementById(id);
+        if (!el || cfg[id] === undefined) continue;
+        if (el.type === 'checkbox') el.checked = !!cfg[id];
+        else el.value = cfg[id];
+    }
+    document.getElementById('latVal').innerText = cfg.latency;
+    document.getElementById('lossVal').innerText = cfg.packetLoss;
+}
+
+function hex(n) { return '0x' + n.toString(16).toUpperCase().padStart(2, '0'); }
+
+function renderLab(lab) {
+    document.getElementById('gameVersion').textContent = lab.gameVersion;
+    document.getElementById('dumperVersion').textContent = lab.dumperVersion;
+    document.getElementById('dumperEta').textContent = lab.dumperVersion < lab.gameVersion
+        ? `(dumper update in ${Math.ceil(lab.dumperReadyInMs / 1000)}s)` : '';
+    const L = window.CheatLabLayout(lab.gameVersion);
+    const rows = [
+        ['OFF_LOCAL_PLAYER', L.LOCAL_PLAYER], ['OFF_ENTITY_LIST', L.ENTITY_LIST], ['OFF_CAMERA', L.CAMERA],
+        ['OFF_POS_X', L.POS_X], ['OFF_POS_Y', L.POS_Y], ['OFF_SCORE', L.SCORE], ['OFF_CODE', L.CODE],
+        ['ESP blanks', 'OFF_ENTITY_LIST  |  8  |  OFF_SCORE  |  lineTo']
+    ];
+    document.getElementById('answerKey').innerHTML = rows
+        .map(([k, v]) => `<tr><td>${k}</td><td>${typeof v === 'number' ? hex(v) : v}</td></tr>`).join('');
+}
+
+async function refreshLab() {
+    try { renderLab(await (await adminFetch('/api/lab')).json()); } catch (e) { /* ignore */ }
+}
+
+async function labAction(action, body) {
+    const res = await adminFetch('/api/lab/' + action, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body || {})
+    });
+    if (res.ok) renderLab((await res.json()).lab);
+}
+
+loadConfig();
+refreshLab();
+setInterval(refreshLab, 1000);
+
+async function updateConfig(control) {
     const config = {
         authority: document.getElementById('authority').value,
         latency: parseInt(document.getElementById('latency').value),
@@ -68,10 +239,10 @@ async function updateConfig() {
     document.getElementById('latVal').innerText = config.latency;
     document.getElementById('lossVal').innerText = config.packetLoss;
 
-    await fetch('/api/config', {
+    await adminFetch('/api/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(config)
+        body: JSON.stringify(control?.id === 'cheatLab' ? {cheatLab: control.checked} : config)
     });
 }
 </script>
