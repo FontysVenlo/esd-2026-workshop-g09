@@ -53,9 +53,9 @@ const moveSource = `function move(me,target,dt) {
 }`;
 const flush = ()=>new Promise(resolve=>setImmediate(resolve));
 
-function student(store = new Map()) {
-    const nodes=[],sent=[];
-    let receive,tick,time=10000;
+function student(store = new Map(), delayed=false) {
+    const nodes=[],sent=[],rendered=[],events={},queue=[];
+    let receive,tick,time=10000,frame,interval;
     class Element {
         constructor(tag) {
             this.tag=tag;this.children=[];this.events={};this.attrs={};this.hidden=false;
@@ -83,9 +83,22 @@ function student(store = new Map()) {
     const net={onMessage:fn=>receive=fn,isConnected:()=>true,sendWorkshopUpdate(msg){
         sent.push(msg); lab.handle(p,msg);return true;
     }};
-    const window={addEventListener(){},GameNet:net,RaceCourse:require('../public/race-course')};
+    const window={addEventListener(k,fn){events[k]=fn;},GameNet:net,RaceCourse:require('../public/race-course')};
+    if (delayed) {
+        window.location={protocol:'http:',host:'localhost'};
+        class Socket {
+            static OPEN=1;
+            constructor(){ this.readyState=1; receive=msg=>this.onmessage({data:JSON.stringify(msg)}); }
+            send(text){ const msg=JSON.parse(text); sent.push(msg); lab.handle(p,msg); }
+        }
+        vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../public/game-net.js'),'utf8'),{
+            window,WebSocket:Socket,fetch:async()=>({ok:true}),performance:{now:()=>time},
+            requestAnimationFrame:fn=>{frame=fn;},console,setTimeout
+        });
+        window.GameNet.start(text=>rendered.push(JSON.parse(text)));
+    }
     vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../public/authoritylab.js'),'utf8'),{
-        window,document,Node:Element,Worker,performance:{now:()=>time},setInterval(fn){tick=fn;},setTimeout(){},clearTimeout(){},
+        window,document,Node:Element,Worker,performance:{now:()=>time},setInterval(fn,ms){tick=fn;interval=ms;},setTimeout(){},clearTimeout(){},
         sessionStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)}
     });
     const button=label=>nodes.find(n=>n.tag==='button' && (n.textContent===label || n.children.includes(label)));
@@ -99,8 +112,55 @@ function student(store = new Map()) {
     async function advance(count=1) {
         while(count-->0){time+=100; tick();await flush();snapshot();}
     }
-    return {stage,click,editor,write,lines,panel,nodes,sent,p,advance,snapshot,lab,store};
+    async function lagged(count) {
+        while(count-->0) {
+            time+=interval;
+            while(queue[0]?.due<=time) receive(queue.shift().state);
+            tick(); await flush();
+            if(lab.shouldSnapshot(p)) queue.push({due:time+150,state:lab.snapshot(p)});
+            frame(time+interval/2);
+        }
+    }
+    return {stage,click,editor,write,lines,panel,nodes,sent,p,advance,snapshot,lab,store,lagged,rendered,events};
 }
+
+test('150 ms delayed snapshots do not stall steering, rewind movement or delay a freeze',async()=>{
+    const s=student(new Map(),true);
+    await flush();
+    s.stage('observe');s.click('Start race');
+    await s.lagged(65);
+    s.events.pointermove({clientX:900,clientY:324});
+    const x=()=>s.rendered.at(-1).players.A.x;
+    await s.lagged(1);
+    assert.equal(x(),5,'visible halfway through the first step, before an echo');
+    for(let i=1;i<12;i++){
+        await s.lagged(1);
+        assert.equal(x(),10*i+5);
+    }
+    assert.equal(s.p.x,120);
+    s.events.pointermove({clientX:200,clientY:324});
+    await s.lagged(1);
+    assert.equal(x(),115,'turn without waiting for a round trip');
+    s.p.frozen=true;
+    await s.lagged(5);
+    assert.equal(x(),s.p.x);
+    assert.equal(s.rendered.at(-1).players.A.frozen,true);
+});
+
+test('field bot advances from its last step while acknowledgements are in flight',async()=>{
+    const s=student(new Map(),true);
+    await flush();
+    s.stage('bot');
+    s.write(targetSource);s.click('Run');await flush();await s.lagged(1);
+    s.click('4');s.write(moveSource);s.click('Run');await flush();
+    await s.lagged(3);
+    const steps=s.sent.filter(msg=>msg.control==='bot');
+    assert.equal(steps.length,3);
+    steps.forEach((m,i)=>{
+        const from=steps[i-1] || {x:0,y:0};
+        assert.ok(Math.abs(Math.hypot(m.x-from.x,m.y-from.y)-10)<0.001);
+    });
+});
 
 test('one race unlocks the x/y question and manual steering, with no second race',async()=>{
     const s=student();

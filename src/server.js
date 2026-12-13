@@ -366,23 +366,32 @@ const lab1 = createAuthorityLab({ app, getPlayers: () => players, getOrbs: () =>
     }
 });
 
-function resetEsp(p) {
+// Parts 1 and 2 use the same canvas with a personal copy of the orb field.
+// Orb replacements swap array entries, so the orb objects can be shared.
+function inMatch(p) {
+    return !adminConfig.cheatLab || p.labStep >= 2;
+}
+
+function resetEsp(p, starting = false) {
     p.labStep = 0;
     p.ghostBadge = false;
     p.espLevel = 0;
     p.espHalf = 0;
+    p.practiceOrbs = adminConfig.cheatLab ? orbs.slice() : null;
+    if (adminConfig.cheatLab && !starting) sendTo(p.id, {type:'init', playerId:p.id, code:p.code, orbs});
 }
 
-function startSharedGame() {
+function startSharedGame(esp = false) {
     // End personal arenas, clear freezes and reset the clients' orb fields.
     lab1.setStage('off');
+    adminConfig.cheatLab = esp;
     introResult = null;
     challenge.finishers = [];
     const now = Date.now();
     for (const p of Object.values(players)) {
         respawnPlayer(p);
         p.lastEatenTime = now;
-        resetEsp(p);
+        resetEsp(p, true);
     }
     return now;
 }
@@ -406,6 +415,7 @@ function replaceOrb(orb) {
     orbs[orb.id] = replacement;
     const msg = JSON.stringify({ type:'orb_moved', orb:replacement });
     for (const client of wss.clients) {
+        if (!players[client.playerId] || !inMatch(players[client.playerId])) continue;
         if (client.readyState === WebSocket.OPEN && client.bufferedAmount <= SEND_BUFFER_LIMIT) client.send(msg);
     }
 }
@@ -434,6 +444,7 @@ wss.on('connection', (ws, req) => {
     const assignedCode = availableCodes.length > 0 ? availableCodes.pop() : "??";
     const spawn = randomSpawn();
 
+    ws.playerId = playerId;
     playerSockets[playerId] = ws;
     players[playerId] = {
         id: playerId,
@@ -460,7 +471,8 @@ wss.on('connection', (ws, req) => {
         rigidStreak: 0,
         lastBotAlert: 0,
         // --- Cheat Lab progress (highest step finished, 0-3) ---
-        labStep: 0, espLevel: 0, espHalf: 0
+        labStep: 0, espLevel: 0, espHalf: 0,
+        practiceOrbs: adminConfig.cheatLab ? orbs.slice() : null
     };
 
     lab1.attach(players[playerId], req);
@@ -508,9 +520,16 @@ wss.on('connection', (ws, req) => {
             if (data.type === 'lab_progress') {
                 const step = Math.trunc(Number(data.step));
                 const p = players[playerId];
-                if (!adminConfig.cheatLab || !p || (data.round !== undefined && data.round !== espRound)) return;
-                if (step >= 1 && step <= 3 && step > p.labStep) {
+                if (!adminConfig.cheatLab || !p || data.round !== espRound) return;
+                if (step === p.labStep + 1 && step <= 3) {
                     p.labStep = step;
+                    if (step === 2) {
+                        // Enter Part 3 once, without carrying practice points into the match.
+                        p.score = p.orbs = p.espHalf = p.kills = p.deaths = 0;
+                        p.practiceOrbs = null;
+                        nextStandingsAt = 0;
+                        sendTo(p.id, {type:'init', playerId:p.id, code:p.code, orbs});
+                    }
                     if (step === 3) sendArchive(p);
                     console.log(`[LAB] Player ${p.code} finished step ${step}`);
                 }
@@ -526,10 +545,11 @@ wss.on('connection', (ws, req) => {
 
             // Wrap incoming client traffic in Block 2 latency & packet loss
             const sentRound = lab1.round, sentLesson = espRound;
+            const sentJoined = inMatch(players[playerId]);
             processWithNetworkLag(() => {
                 if (lab1.active || sentRound !== lab1.round || sentLesson !== espRound) return;
                 const player = players[playerId];
-                if (!player) return;
+                if (!player || sentJoined !== inMatch(player)) return;
 
                 // --- ADMIN FREEZE: the server ignores everything a frozen player sends ---
                 // Exception: after an admin kill, accept the client's own respawn position.
@@ -611,7 +631,7 @@ wss.on('connection', (ws, req) => {
                 else if (data.type === 'player_eaten') {
                     // Larger player reports eating a smaller player
                     const victim = Object.values(players).find(p => p.code === String(data.victim_id).slice(0, 4));
-                    if (victim && !isFrozen(victim) && Date.now() - (victim.lastEatenTime || 0) > 1000) {
+                    if (victim && inMatch(player) && inMatch(victim) && !isFrozen(victim) && Date.now() - (victim.lastEatenTime || 0) > 1000) {
                         if ((!adminConfig.cheatLab && adminConfig.authority === 'client') || player.score > victim.score) {
                             victim.lastEatenTime = Date.now();
                             const gained = Math.max(1, victim.score);
@@ -630,7 +650,7 @@ wss.on('connection', (ws, req) => {
                 else if (data.type === 'got_eaten') {
                     // Smaller player reports getting eaten (handles inactive/throttled eater browser tabs)
                     const eater = Object.values(players).find(p => p.code === String(data.eater_id).slice(0, 4));
-                    if (eater && !isFrozen(eater) && Date.now() - (player.lastEatenTime || 0) > 1000) {
+                    if (eater && inMatch(player) && inMatch(eater) && !isFrozen(eater) && Date.now() - (player.lastEatenTime || 0) > 1000) {
                         if ((!adminConfig.cheatLab && adminConfig.authority === 'client') || eater.score > player.score) {
                             player.lastEatenTime = Date.now();
                             const gained = Math.max(1, player.score);
@@ -648,7 +668,8 @@ wss.on('connection', (ws, req) => {
                 }
                 else if (data.type === 'eat_orb') {
                     if (adminConfig.cheatLab) {
-                        const orb = Number.isInteger(data.orb_id) && orbs[data.orb_id];
+                        const field = player.practiceOrbs || orbs;
+                        const orb = Number.isInteger(data.orb_id) && field[data.orb_id];
                         if (!orb) return;
                         // Allow for the player's radius and interpolation behind the server.
                         const reach = 120 + 32 * Math.sqrt(player.score / 25);
@@ -658,7 +679,10 @@ wss.on('connection', (ws, req) => {
                         }
                         player.orbs++;
                         player.score = Math.min(SCORE_LIMIT, player.score + espRewards.orbPoints(player,orb.val));
-                        replaceOrb(orb);
+                        if (player.practiceOrbs) {
+                            field[orb.id] = createRandomOrb(orb.id);
+                            sendTo(player.id, {type:'orb_moved', orb:field[orb.id]});
+                        } else replaceOrb(orb);
                         return;
                     }
                     // --- ORB COUNT (scoreboard + challenge 1) ---
@@ -747,7 +771,7 @@ setInterval(() => {
         }
     }
 
-    const publicPlayers = {};
+    const publicPlayers = {}, soloPlayers = {};
     if (introGH) {
         stepGH(introGH, Object.values(players), orbs, Date.now(), {
             spawn: randomSpawn, collect: replaceOrb,
@@ -760,7 +784,8 @@ setInterval(() => {
     }
     for (const id in players) {
         const p = players[id];
-        publicPlayers[id] = {
+        const group = inMatch(p) ? publicPlayers : soloPlayers;
+        group[id] = {
             id: p.id,
             code: p.code,
             x: Math.round(p.x),
@@ -776,19 +801,20 @@ setInterval(() => {
     let standings;
     if (match && Date.now() >= nextStandingsAt) {
         nextStandingsAt = Date.now() + 250;
-        const entrants = Object.values(players);
+        const entrants = Object.values(players).filter(inMatch);
         if (introGH) entrants.push(introGH);
         standings = entrants.sort(rankPlayers).slice(0, 10)
             .map(({code, score, kills, deaths, ghostBadge}) => ({code, score, kills, deaths,
                 ghostBadge:adminConfig.cheatLab && ghostBadge || undefined}));
     }
     const round = lab1.round, lesson = espRound;
-    const payload = JSON.stringify({
+    const shared = {
         type: 'state',
         match, standings, espRound: adminConfig.cheatLab ? espRound : undefined,
         players: publicPlayers,
         config: adminConfig.cheatLab ? {...adminConfig,authority:'server',prediction:false} : adminConfig
-    });
+    };
+    const sharedPayload = JSON.stringify(shared);
 
     // Broadcast state to all clients
     wss.clients.forEach((client) => {
@@ -801,10 +827,13 @@ setInterval(() => {
                 return;
             }
 
+            const solo = soloPlayers[client.playerId];
+            const payload = solo ? JSON.stringify({...shared, players:{[solo.id]:solo}, standings:undefined}) : sharedPayload;
             // Simulate Outbound Latency
             if (adminConfig.latency > 0) {
                 setTimeout(() => {
-                    if (round === lab1.round && lesson === espRound && client.readyState === WebSocket.OPEN) {
+                    if (round === lab1.round && lesson === espRound && client.readyState === WebSocket.OPEN &&
+                        (!solo || !inMatch(players[client.playerId]))) {
                         client.send(payload);
                     }
                 }, adminConfig.latency);
@@ -817,15 +846,15 @@ setInterval(() => {
 
 // --- ADMIN API ENDPOINTS (all behind adminAuth, see app.use('/api', adminAuth) above) ---
 app.post('/api/config', (req, res) => {
-    if (req.body.cheatLab === true && !adminConfig.cheatLab) {
-        startSharedGame();
+    if (typeof req.body.cheatLab === 'boolean' && req.body.cheatLab !== adminConfig.cheatLab) {
+        startSharedGame(req.body.cheatLab);
         espRound++;
     } else if (lab1.active && req.body.authority === 'server' && lab1.stage !== 'enforce') {
         lab1.setStage('enforce');
     }
     // Only accept known keys so the config can't be polluted with arbitrary fields
-    if (req.body.cheatLab === false && adminConfig.cheatLab) espRound++;
     for (const key of CONFIG_KEYS) {
+        if (key === 'cheatLab') continue;
         if (key === 'gameVersion' || key === 'dumperVersion') continue; // use /api/lab/* for these
         if (req.body[key] !== undefined) adminConfig[key] = req.body[key];
     }
@@ -890,7 +919,7 @@ app.get('/api/scoreboard', (req, res) => {
     const playerCount = list.length;
     if (introGH) list.push({...introGH, frozen:false, labStep:0});
     // Rank by kills, then orbs, then score
-    list.sort(rankPlayers);
+    list.sort((a,b) => Number(inMatch(b)) - Number(inMatch(a)) || rankPlayers(a,b));
 
     res.json({
         serverTime: Date.now(),
@@ -965,6 +994,8 @@ app.post('/api/challenge/stop', (req, res) => {
 // --- CHEAT LAB CONTROLS ---
 function labSummary() {
     return {
+        connected: Object.keys(players).length,
+        joined: adminConfig.cheatLab ? Object.values(players).filter(inMatch).length : 0,
         gameVersion: adminConfig.gameVersion,
         dumperVersion: adminConfig.dumperVersion,
         dumperReadyInMs: Math.max(0, dumperReadyAt - Date.now()),
@@ -974,22 +1005,15 @@ function labSummary() {
 
 app.get('/api/lab', (req, res) => res.json(labSummary()));
 
-// A teacher can rehearse without starting or resetting a class round.
-app.get('/esp-test.html', adminAuth, (req, res, next) => {
-    res.setHeader('Cache-Control', 'no-store');
-    if (adminConfig.cheatLab) return res.sendFile(path.join(__dirname, 'public', 'index.html'));
-    require('node:fs').readFile(path.join(__dirname, 'test', 'esp-preview.html'), 'utf8', (err, html) => {
-        if (err) return next(err);
-        res.type('html').send(html.replaceAll('src="../public/', 'src="/'));
-    });
-});
+// Old teacher bookmarks use the same game as everyone else.
+app.get('/esp-test.html', (req, res) => res.redirect('/'));
 
 // "Patch game": every client rebuilds its memory with a new layout; the dumper lags behind
 app.post('/api/lab/patch', (req, res) => {
     espRound++;
     const delaySec = cleanNumber((req.body || {}).dumperDelaySec, 0, 1800);
     adminConfig.gameVersion += 1;
-    Object.values(players).forEach(resetEsp);
+    for (const p of Object.values(players)) resetEsp(p);
     dumperReadyAt = Date.now() + (delaySec === undefined ? 180 : delaySec) * 1000;
     console.log(`[LAB] Game patched to v${adminConfig.gameVersion}`);
     res.json({ success: true, lab: labSummary() });
@@ -1006,7 +1030,7 @@ app.post('/api/lab/reset', (req, res) => {
     adminConfig.gameVersion = 1;
     adminConfig.dumperVersion = 1;
     dumperReadyAt = 0;
-    Object.values(players).forEach(resetEsp);
+    for (const p of Object.values(players)) resetEsp(p);
     res.json({ success: true, lab: labSummary() });
 });
 

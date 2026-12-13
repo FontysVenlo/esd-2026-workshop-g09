@@ -6,6 +6,40 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { spawn } = require('node:child_process');
 
+test('Challenge 2 starts and ends in place without changing other classroom settings', async () => {
+    const html = fs.readFileSync(path.join(__dirname, '../private/admin.html'), 'utf8');
+    const elements = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)]
+        .map(([,id]) => [id, { replaceChildren() {} }]));
+    const requests = [];
+    let active = false;
+    const context = {
+        window: { CheatLabLayout: () => ({}) }, setInterval() {},
+        document: { getElementById: id => elements[id] },
+        async adminFetch(url, options) {
+            if (options?.method === 'POST') {
+                const body = JSON.parse(options.body);
+                requests.push([url,body]);
+                active = body.cheatLab;
+            }
+            if (url === '/api/challenge1') return Response.json({stage:'off', stages:[], players:[], round:1});
+            if (url === '/api/lab') return Response.json({cheatLab:active, joined:active ? 2 : 0, connected:5});
+            return Response.json({});
+        }
+    };
+    const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)[1];
+    vm.runInNewContext(script,context);
+    await context.refreshLab();
+    assert.equal(elements.startEsp.hidden,false);
+    assert.equal(elements.startEsp.disabled,false);
+    await context.setEsp(true);
+    assert.equal(elements.startEsp.hidden,true);
+    assert.equal(elements.stopEsp.hidden,false);
+    assert.match(elements.espStatus.textContent,/2 of 5 in multiplayer/);
+    await context.setEsp(false);
+    assert.equal(elements.startEsp.hidden,false);
+    assert.deepEqual(requests,[['/api/config',{cheatLab:true}],['/api/config',{cheatLab:false}]]);
+});
+
 test('expired admin login pauses network polling and offers one explicit sign-in button', async () => {
     let requests = 0, reloads = 0;
     const nodes = [];

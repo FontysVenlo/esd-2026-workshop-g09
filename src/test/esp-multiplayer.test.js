@@ -119,11 +119,11 @@ test('Tab follows intro state, ignores editing and clears on release, blur and p
 
 test('teacher shortcut opens the completed Play screen and Tab without a second player', async () => {
     const admin=student(), regular=student();
-    const shortcut='Skip all → Test Part 3';
+    const shortcut='Teacher · Skip to ESP play';
     for (const s of [admin,regular]) {
         s.window.fetch=async url=>({ok:url==='/api/lab' && s===admin});
         s.state('esp');
-        s.window.emit('keydown',{key:'F2',preventDefault(){}});
+        assert.equal(s.byId('cheatlab').style.display,'');
     }
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(regular.button(shortcut).style.display,'none');
@@ -134,14 +134,12 @@ test('teacher shortcut opens the completed Play screen and Tab without a second 
     assert.equal(admin.tab(),true);
     assert.equal(regular.tab(),false);
     assert.deepEqual(regular.progress,[]);
-    const fresh=student();
-    fresh.window.location={pathname:'/esp-test.html'};
-    fresh.window.fetch=async()=>({ok:true});
-    fresh.state('esp');
-    await new Promise(resolve=>setImmediate(resolve));
-    assert.ok(fresh.button('More challenge?'));
-    assert.equal(fresh.byId('cheatlab').style.display,'');
-    assert.equal(fresh.tab(),true);
+    assert.deepEqual(admin.progress,[1,2,3]);
+    regular.window.emit('keydown',{key:'F2',preventDefault(){}});
+    regular.state('esp');
+    assert.equal(regular.byId('cheatlab').style.display,'none');
+    regular.state('esp',{},2);
+    assert.equal(regular.byId('cheatlab').style.display,'');
 });
 
 test('four gated ESP answers lead to a live, human-only overlay and individual Tab access', () => {
@@ -150,12 +148,18 @@ test('four gated ESP answers lead to a live, human-only overlay and individual T
     s.state('esp'); peer.state('esp');
     s.click('Attach to workshop-game'); s.click('Run dumper'); s.click('Next step →');
     s.nodes.find(n=>n.attrs.placeholder==='0x__').value='0x14';
-    s.click('Check'); s.click('Next step →');
+    s.click('Check');
+    assert.deepEqual(s.progress,[1]);
+    assert.equal(s.tab(),false);
+    s.click('Next step →');
+    assert.deepEqual(s.progress,[1,2]);
     const input=s.nodes.find(n=>n.attrs['aria-label']==='Fill in the blank');
     input.value='wrong'; s.click('Check answer');
     assert.equal(s.button('2 · Entry').disabled,true);
     for (const answer of ['OFF_ENTITY_LIST','8','OFF_SCORE','lineTo']) {
-        assert.equal(s.tab(),false);
+        assert.equal(s.tab('keydown',true),false);
+        assert.equal(s.tab(),true);
+        s.tab('keyup');
         input.value=answer;
         s.click('Check answer');
         s.click(answer==='lineTo' ? 'Try it live →' : 'Next step →');
@@ -181,7 +185,8 @@ test('four gated ESP answers lead to a live, human-only overlay and individual T
     assert.equal(s.tab(),true);
     assert.match(s.byId('rank-board').textContent,/B2/);
     s.click('2 · Entry');
-    assert.equal(s.tab(),false);
+    assert.equal(s.tab(),true);
+    s.tab('keyup');
     assert.equal(s.byId('rank-board').hidden,true);
     s.draw(1);
     assert.equal(s.lines.length,0);

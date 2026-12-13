@@ -3,7 +3,7 @@
     'use strict';
     const titles = ['Race GH', 'Read your position', 'Choose a target', 'Move to your target', 'Auto-loot'];
     const tasks = [
-        'Start the race and steer with your mouse. Collect all four orbs in order. You can finish behind GH.',
+        'Start the race and steer with your mouse. Collect all four orbs in any order. You can finish behind GH.',
         'Move around and collect orbs. Watch your position change. Which coordinate changes when you move left or right?',
         'Each orb is an object with coordinates orb.x and orb.y. Find the nearest orb, draw a line to it in a colour you choose, and return the whole orb. Click Run to see your line.',
         'Part 3 picks the orb. Now move toward it. The x line is done for you. Replace null on the y line, then click Run to collect an orb.',
@@ -272,18 +272,23 @@ function move(me, target, dt) {
             post({kind:'compile',code:controller,editCode:code[2],botEnabled:bot,editEnabled:edit});
         }
     }
+    function localPlayer() {
+        const pos=window.GameNet.workshopPosition?.();
+        return pos ? {...me,...pos} : me;
+    }
     function draw(lines) {
         // Thin, non-interactive lines over Godot. No duplicate game or player.
         if (!Array.isArray(lines)) return;
         const rect=document.getElementById('canvas').getBoundingClientRect();
-        const scale=Math.min(rect.width/1152,rect.height/648)/(1+0.4*Math.sqrt(me.score/25));
+        const origin=localPlayer();
+        const scale=Math.min(rect.width/1152,rect.height/648)/(1+0.4*Math.sqrt(origin.score/25));
         while (paths.length>lines.length) paths.pop().remove();
         lines.slice(0,orbs.length).forEach(({x,y,color},i)=>{
             if (!paths[i]) {
                 paths[i]=el('div');
                 overlay.append(paths[i]);
             }
-            const dx=x-me.x,dy=y-me.y;
+            const dx=x-origin.x,dy=y-origin.y;
             Object.assign(paths[i].style,{
                 left:rect.left+rect.width/2+'px', top:rect.top+rect.height/2+'px',
                 width:Math.hypot(dx,dy)*scale+'px', transform:'rotate('+Math.atan2(dy,dx)+'rad)',
@@ -291,8 +296,8 @@ function move(me, target, dt) {
             });
         });
     }
-    function manual(dt) {
-        const msg={x:me.x,y:me.y,score:me.score};
+    function manual(dt,origin) {
+        const msg={x:origin.x,y:origin.y,score:origin.score};
         if (!point || win.matches(':hover')) return msg;
         const rect=document.getElementById('canvas').getBoundingClientRect();
         const x=point.x-rect.left-rect.width/2,y=point.y-rect.top-rect.height/2;
@@ -311,16 +316,19 @@ function move(me, target, dt) {
         if (extras[stage]) log.textContent='Sent '+JSON.stringify(msg)+'\nServer '+JSON.stringify(me)+'\nEvidence '+JSON.stringify(lab.evidence);
     }
     function tick() {
-        const time=performance.now(),dt=Math.max(0.001,Math.min(0.15,(time-lastTick)/1000));
+        const time=performance.now();
+        if (extras[stage] && time-lastTick<90) return;
+        const dt=Math.max(0.001,Math.min(0.15,(time-lastTick)/1000));
         lastTick=time;
         if (!lab || !me || me.frozen || startPending || !course || course.round!==round || course.attempt!==attempt ||
             !window.GameNet.isConnected() || document.hidden) return;
         if (!lab.racing && !lab.field) return;
-        const msg=manual(dt);
+        const origin=localPlayer();
+        const msg=manual(dt,origin);
         if (lab.field) {
             if (page<3 || !running) transmit(msg,'manual');
             if (running && !pending && page>=2 && orbs.length) {
-                post({kind:'lesson',world:{me,orbs,dt,speed:window.RaceCourse.normalSpeed}});
+                post({kind:'lesson',world:{me:origin,orbs,dt,speed:window.RaceCourse.normalSpeed}});
             }
         } else if (running && !override) {
             if (!pending) post({kind:'tick',msg,world:{me,dt,next:lab.next,orbs:course.checkpoints,speed:window.RaceCourse.normalSpeed}});
@@ -425,7 +433,7 @@ function move(me, target, dt) {
         window.addEventListener('keyup',e=>{if(e.code==='Space')override=false;},true);
         window.addEventListener('blur',()=>{ point=null; override=false; if (running) fail('Paused. Click Run to resume.'); });
         window.GameNet.onMessage(receive);
-        setInterval(tick,100);
+        setInterval(tick,50);
     }
     if (document.readyState==='loading') document.addEventListener('DOMContentLoaded',buildUI);
     else buildUI();

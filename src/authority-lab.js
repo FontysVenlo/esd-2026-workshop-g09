@@ -174,12 +174,16 @@ module.exports = function createLab({ app, getPlayers, getOrbs = () => [], onSta
                 audit(p, 'scoreRejected', `Claimed ${data.score}; server score remains ${p.score}.`);
             }
         }
-        // A claimed score cannot advance checkpoints. Only the next gate counts.
-        const orb = s.orbs[s.next];
-        if (orb && s.finishMs === null) {
+        // The opening race counts each orb once, in any order. The optional
+        // timed exercises still use the fixed route followed by their controller.
+        if (s.finishMs === null) {
             const vx = p.x - oldX, vy = p.y - oldY, length2 = vx * vx + vy * vy;
-            const t = length2 ? clamp(((orb.x - oldX) * vx + (orb.y - oldY) * vy) / length2, 0, 1) : 0;
-            if (Math.hypot(orb.x - oldX - t * vx, orb.y - oldY - t * vy) <= RaceCourse.radius) {
+            const candidates = stage === 'observe' ? s.orbs : [s.orbs[s.next]];
+            for (const orb of candidates) {
+                if (orb.taken) continue;
+                const t = length2 ? clamp(((orb.x - oldX) * vx + (orb.y - oldY) * vy) / length2, 0, 1) : 0;
+                if (Math.hypot(orb.x - oldX - t * vx, orb.y - oldY - t * vy) > RaceCourse.pickupRadius(s.next)) continue;
+                orb.taken = true;
                 s.next++; s.pickups++; p.orbs++;
                 if (data.control === 'bot') s.botPickups++;
                 p.score = Math.min(10000, p.score + 1);

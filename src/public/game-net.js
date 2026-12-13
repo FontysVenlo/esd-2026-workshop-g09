@@ -43,20 +43,52 @@
     let labActive = false;
     let lastInit = null, lastState = null, lastCourse = null;
     let renderFrom = null, renderTo = null, renderAt = 0, renderRound = -1;
-    // Smooth only the renderer. Lab UI and logs continue to receive raw packets.
-    // One snapshot of visual delay avoids inventing positions beyond accepted state.
+    // Workshop inputs are absolute positions. Keep the latest sent step until
+    // the server acknowledges its sequence. Earlier echoes must not rewind it.
+    const stepMs = 50;
+    let motion = null;
+    function between(from, to, alpha) {
+        return {x:from.x+(to.x-from.x)*alpha, y:from.y+(to.y-from.y)*alpha};
+    }
+    function visibleStep(time) {
+        return between(motion.from, motion.to, Math.max(0, Math.min(1, (time-motion.at)/stepMs)));
+    }
+    function predict(msg) {
+        const lab = renderTo?.lab1;
+        const player = renderTo?.players[lastInit?.playerId];
+        if (!player || player.frozen || !['observe','bot'].includes(lab.stage) ||
+            !(lab.racing || lab.field) || msg.round!==lab.round || msg.attempt!==lab.attempt) return;
+        // Bound the visual lead during a stalled connection. Score, pickups
+        // and completion always come from server snapshots.
+        if (Math.hypot(msg.x-player.x,msg.y-player.y)>100) return;
+        const at=performance.now();
+        const from=motion ? visibleStep(at) : player;
+        motion={from, to:{x:msg.x,y:msg.y}, at, seq:msg.seq};
+    }
+    function reconcile(state,reset) {
+        const lab=state.lab1, player=state.players[lastInit?.playerId];
+        if (reset || !player || player.frozen || !(lab.racing || lab.field)) {
+            motion=null;
+        } else if (motion && lab.nextSequence>motion.seq) {
+            // Ease small server corrections into the displayed path.
+            if (Math.hypot(player.x-motion.to.x,player.y-motion.to.y)>0.1) {
+                const at=performance.now();
+                motion={from:visibleStep(at),to:player,at,seq:lab.nextSequence-1};
+            } else motion.to=player;
+        }
+    }
+    // Only the rendered local position is predicted. Subscribers receive raw packets.
     function renderFrame(time) {
         if (labActive && renderTo && messageHandler) {
             const alpha = Math.min(1, Math.max(0, (time - renderAt) / (renderTo.lab1?.snapshotMs || 100)));
             const players = {};
             for (const [id, player] of Object.entries(renderTo.players)) {
                 const from = renderFrom?.players[id] || player;
-                players[id] = { ...player,
-                    x: from.x + (player.x - from.x) * alpha,
-                    y: from.y + (player.y - from.y) * alpha };
+                const pos=motion && id===lastInit?.playerId ? visibleStep(time) : between(from,player,alpha);
+                players[id] = { ...player, ...pos };
             }
             if (!renderTo.lab1.field && lastCourse && renderTo.lab1.round === lastCourse.round && renderTo.lab1.attempt === lastCourse.attempt && window.RaceCourse) {
-                const elapsed = renderTo.lab1.racing ? renderFrom.lab1.elapsed + (renderTo.lab1.elapsed - renderFrom.lab1.elapsed) * alpha : renderTo.lab1.elapsed;
+                const elapsed = renderTo.lab1.elapsed + (renderTo.lab1.racing ? Math.max(0,time-renderAt) : 0);
                 players.__ghost = { ...window.RaceCourse.ghost(lastCourse.layout, elapsed), code: 'GH', score: window.RaceCourse.ghostScore(lastCourse.layout, elapsed), frozen: true };
             }
             messageHandler(JSON.stringify({ type: 'state', players,
@@ -92,7 +124,7 @@
             ws.onerror = () => {}; // onclose handles recovery without duplicate retries.
             ws.onclose = event => {
                 if (socket !== ws) return;
-                socket = null; renderTo = null;
+                socket = null; renderTo = null; motion = null;
                 if (event.code === 1008) {
                     receive(JSON.stringify({ type: 'notice', message: 'Connection blocked. Open the game using the workshop link from your teacher.' }));
                     return;
@@ -126,7 +158,9 @@
         }
         if (messageHandler) {
             if (parsed.type === 'state' && labActive) {
-                const changedRound = renderRound !== parsed.lab1.round + ':' + parsed.lab1.attempt;
+                const changedRound = renderRound !== parsed.lab1.round + ':' + parsed.lab1.attempt ||
+                    renderTo?.lab1.field !== parsed.lab1.field;
+                reconcile(parsed,changedRound);
                 renderFrom = changedRound ? parsed : renderTo || parsed;
                 renderTo = parsed;
                 renderRound = parsed.lab1.round + ':' + parsed.lab1.attempt;
@@ -134,7 +168,7 @@
                 // Freeze and round resets take effect immediately.
                 if (changedRound || Object.values(parsed.players).some(p => p.frozen)) renderFrom = parsed;
             } else {
-                if (parsed.type === 'init' || parsed.type === 'state') renderTo = null;
+                if (parsed.type === 'init' || parsed.type === 'state') { renderTo = null; motion = null; }
                 messageHandler(text);
             }
         } else {
@@ -198,10 +232,16 @@
             return send({ type: 'esp_upgrade', round, level, values });
         },
 
-        // Challenge 1 controls its own fixed-rate messages; the exported game
-        // renders server echoes while legacy mutation traffic is suppressed.
+        // The next input should build on the last successful send, even when
+        // several client ticks fit into one server round trip.
+        workshopPosition() {
+            return motion && {x:motion.to.x, y:motion.to.y};
+        },
         sendWorkshopUpdate(message) {
-            return send(message);
+            if (!send(message)) return false;
+            if (message.type==='lab1_update') predict(message);
+            else motion=null;
+            return true;
         },
 
         // Lets other scripts (the Cheat Lab) read every server message, already parsed.

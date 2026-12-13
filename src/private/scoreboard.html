@@ -210,7 +210,7 @@ function render(data) {
             ? `<button class="small" onclick="playerAction('${esc(p.id)}','unfreeze')">Unfreeze</button>`
             : `<button class="small warn" onclick="playerAction('${esc(p.id)}','freeze')">Freeze</button>`;
         return `<tr class="${cls}">
-            <td class="num">${i + 1}</td>
+            <td class="num">${data.cheatLab && p.labStep < 2 ? 'Solo' : i + 1}</td>
             <td><span class="code">${esc(p.code)}</span>${statusBadge(p)}</td>
             <td class="num">${p.kills}</td>
             <td class="num">${p.orbs}</td>

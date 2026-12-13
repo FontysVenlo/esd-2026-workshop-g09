@@ -28,10 +28,12 @@ test('real HTTP/WebSocket flow: admin stages, isolated state, persistence and en
     };
     assert.equal((await fetch(base + '/api/challenge1')).status, 401);
     assert.equal((await fetch(base + '/admin.html')).status, 401);
-    assert.equal((await fetch(base + '/esp-test.html')).status, 401);
-    const preview=await (await fetch(base+'/esp-test.html',{headers})).text();
-    assert.match(preview,/Local preview/);
-    assert.match(preview,/src="\/esp-workshop.js"/);
+    const panel=await (await fetch(base+'/admin.html',{headers})).text();
+    assert.match(panel,/onclick="setEsp\(true\)">Start Challenge 2/);
+    assert.doesNotMatch(panel,/esp-test\.html/);
+    const bookmark=await fetch(base+'/esp-test.html',{redirect:'manual'});
+    assert.equal(bookmark.status,302);
+    assert.equal(bookmark.headers.get('location'),'/');
     const worker = await fetch(base + '/lab1-worker.js');
     assert.match(worker.headers.get('content-security-policy'), /connect-src 'none'/);
     assert.match(worker.headers.get('content-security-policy'), /worker-src 'none'/);
@@ -47,6 +49,7 @@ test('real HTTP/WebSocket flow: admin stages, isolated state, persistence and en
         ws.on('message', raw => {
             const msg=JSON.parse(raw);
             if (msg.type==='lab_archive') data.archive=msg;
+            if (msg.type==='orb_moved') data.lastOrb=msg.orb;
             if (msg.type==='esp_last_killer') data.lastKiller=msg;
         });
         ws.on('message', raw => { const msg = JSON.parse(raw); if (msg.type === 'state') data.state = msg; if (msg.type === 'init') data.init = msg; if (msg.type === 'lab1_course') data.course = msg; });
@@ -119,12 +122,9 @@ test('real HTTP/WebSocket flow: admin stages, isolated state, persistence and en
     assert.ok(shared.introEndsAt > Date.now()+290000);
     assert.ok(shared.players.find(p=>p.bot && p.code==='GH'));
     await admin('/api/config',{cheatLab:true});
-    await until(()=>restored.state.match==='esp' && restored.state.standings);
-    const live=await (await fetch(base+'/esp-test.html',{headers})).text();
-    assert.match(live,/game-net.js/);
-    assert.doesNotMatch(live,/Local preview/);
-    assert.equal(restored.state.players.__ghost,undefined);
-    assert.equal(restored.state.standings.length,2);
+    await until(()=>restored.state.match==='esp' && bob.state.match==='esp');
+    assert.deepEqual(Object.keys(restored.state.players),[restored.init.playerId]);
+    assert.equal(restored.state.standings,undefined);
     assert.equal((await admin('/api/challenge1')).intro,null);
     const previousEsp = restored.state.espRound;
     await admin('/api/challenge1/intro',{join:true});
@@ -156,10 +156,30 @@ test('real HTTP/WebSocket flow: admin stages, isolated state, persistence and en
     assert.ok(restored.state.espRound>previousEsp);
     assert.equal(restored.state.players[restored.init.playerId].frozen,false);
     assert.equal(restored.state.players[restored.init.playerId].score,0);
-    assert.ok(bob.state.players[restored.init.playerId]);
-    assert.ok(restored.state.players[bob.init.playerId]);
+    assert.deepEqual(Object.keys(bob.state.players),[bob.init.playerId]);
+    assert.deepEqual(Object.keys(restored.state.players),[restored.init.playerId]);
     const round=restored.state.espRound;
-    for (const step of [1,2,3]) restored.ws.send(JSON.stringify({type:'lab_progress',step,round}));
+    const me=()=>restored.state.players[restored.init.playerId];
+    const send=message=>restored.ws.send(JSON.stringify(message));
+    const joinEsp=client=>{
+        for (const step of [1,2]) client.ws.send(JSON.stringify({type:'lab_progress',step,round}));
+    };
+    const practice=restored.init.orbs.at(-1);
+    bob.lastOrb=null;
+    await collect(practice,1);
+    assert.equal(restored.lastOrb.id,practice.id);
+    assert.equal(bob.lastOrb,null);
+    assert.equal((await admin('/api/lab')).joined,0);
+    joinEsp(restored);
+    await until(()=>restored.state.standings?.length===1);
+    assert.equal(me().score,0);
+    assert.deepEqual(restored.init.orbs.at(-1),practice);
+    assert.equal(bob.state.standings,undefined);
+    assert.equal((await admin('/api/lab')).joined,1);
+    joinEsp(bob);
+    await until(()=>bob.state.players[restored.init.playerId] && restored.state.players[bob.init.playerId]);
+    assert.equal((await admin('/api/lab')).joined,2);
+    send({type:'lab_progress',step:3,round});
     await until(()=>restored.archive);
     assert.equal(restored.archive.record.code,'GH');
     assert.equal(restored.archive.record.source,'Multiplayer intro');
@@ -169,8 +189,6 @@ test('real HTTP/WebSocket flow: admin stages, isolated state, persistence and en
     await until(()=>bob.state.standings?.some(row=>row.code===restored.init.code && row.ghostBadge));
     assert.equal(bob.state.players.__ghost,undefined);
     const rewards=require('../public/esp-rewards');
-    const me=()=>restored.state.players[restored.init.playerId];
-    const send=message=>restored.ws.send(JSON.stringify(message));
     const levelUp=level=>send({type:'esp_upgrade',round,level,
         values:rewards.cases.map(args=>rewards.expected[level-1](...args))});
     assert.equal(restored.state.config.prediction,false);
@@ -211,6 +229,8 @@ test('real HTTP/WebSocket flow: admin stages, isolated state, persistence and en
     await firstMove(18);
     assert.equal(me().score,5);
     const extras=await Promise.all(Array.from({length:9},()=>participant(null,'esp')));
+    assert.ok(extras.every(c=>Object.keys(c.state.players).length===1 && !c.state.standings));
+    extras.forEach(joinEsp);
     await until(()=>Object.keys(restored.state.players).length===11 && restored.state.standings?.length===10);
     assert.ok(restored.state.standings.every(p=>p.code!=='GH'));
     const projector=await admin('/api/scoreboard');

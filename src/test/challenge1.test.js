@@ -121,7 +121,43 @@ test('speed advantage beats ghost but enforcement limits same claims without blo
     assert.ok(p.lab1.counts.speedLimited>0);assert.ok(p.lab1.counts.scoreRejected>0);assert.equal(p.score,4);
     f.restart(p);f.drive(p);assert.equal(p.lab1.next,4);
 });
-test('checkpoint order is enforced independently of claimed position and score',()=>{
+test('opening race accepts all 24 routes, counts each orb once, and opens the field on pickup four',()=>{
+    function orders(ids) {
+        return ids.length ? ids.flatMap(id=>orders(ids.filter(n=>n!==id)).map(rest=>[id,...rest])) : [[]];
+    }
+    for (const route of orders([0,1,2,3])) {
+        const f=fixture('observe'), p=f.add(), gates=tracks.checkpoints(0);
+        for (const [index,id] of route.entries()) {
+            const {x,y}=gates[id];
+            for(let step=0;step<90 && p.lab1.next===index;step++) f.update(p,{x,y,control:'manual'},50);
+            assert.equal(p.lab1.next,index+1,'route '+route.join(','));
+            assert.equal(p.lab1.field,index===3);
+            if (!p.lab1.field) {
+                for(let i=0;i<10;i++) f.update(p,{x,y,control:'manual'},50);
+                assert.equal(p.score,index+1);
+                assert.equal(p.orbs,index+1);
+            }
+        }
+        assert.deepEqual(f.messages.filter(m=>m.type==='orb_moved').map(m=>m.orb.id),route);
+        assert.equal(p.lab1.orbs.length,96);
+        assert.equal(p.lab1.history.length,1);
+    }
+});
+test('opening race counts edge contact with a growing player and resets taken orbs on restart',()=>{
+    const f=fixture('observe'),p=f.add();
+    p.lab1.orbs[3].x=53;p.lab1.orbs[3].y=0;
+    f.update(p,{score:9999});
+    assert.equal(p.lab1.next,0);
+    f.update(p,{x:1});
+    assert.equal(p.lab1.next,1);
+    p.lab1.orbs[1].x=59;p.lab1.orbs[1].y=0;
+    f.update(p);
+    assert.equal(p.lab1.next,2);
+    f.restart(p);
+    assert.equal(p.lab1.next,0);
+    assert.deepEqual(p.lab1.orbs,tracks.checkpoints(0));
+});
+test('optional teacher exercise still requires checkpoint order independently of claimed position and score',()=>{
     const f=fixture('explore'),p=f.add(); const last=tracks.checkpoints(0)[3];
     for(let i=0;i<20;i++) f.update(p,{x:last.x,y:last.y,score:10000});
     assert.equal(p.lab1.next,0);assert.equal(p.lab1.completed,false);
@@ -187,7 +223,7 @@ test('GH follows the same speed and pickup radius on both tracks',()=>{
         assert.deepEqual(tracks.ghost(layout,0),{x:0,y:0});
         const end=tracks.checkpoints(layout).at(-1);
         const pos=tracks.ghost(layout,tracks.duration(layout)+100);
-        assert.ok(Math.abs(Math.hypot(pos.x-end.x,pos.y-end.y)-24)<0.001);
+        assert.ok(Math.abs(Math.hypot(pos.x-end.x,pos.y-end.y)-tracks.pickupRadius(3))<0.001);
         const f=fixture(),p=f.add();p.lab1.layout=layout;p.lab1.orbs=tracks.checkpoints(layout);f.drive(p);
         assert.ok(Math.abs(p.lab1.finishMs-tracks.duration(layout))<500);
     }

@@ -275,6 +275,7 @@
         dumpedLayout: null,      // offsets the student got from the dumper
         offScore: undefined,     // offset the student found in step 2
         step: 0,                 // highest completed step
+        joined: false,           // opening Part 3 joins the match for the round
         round: null,
         live: false,
         running: false,
@@ -283,10 +284,14 @@
 
     function onServerMessage(msg) {
         if (msg.type === 'init') {
+            const reconnect = mem.myId && mem.myId !== msg.playerId;
             mem.myId = msg.playerId;
             bonus.setLastKiller(null);
             bonus.setOrbs(msg.orbs || []);
-            if (lab.enabled && lab.step === 3) GameNet.sendLabProgress(3, lab.round);
+            if (reconnect && lab.enabled) {
+                const progress = lab.joined ? lab.step : Math.min(lab.step, 1);
+                for (let step = 1; step <= progress; step++) GameNet.sendLabProgress(step, lab.round);
+            }
             board.reset();
         } else if (msg.type === 'esp_last_killer' && lab.enabled && msg.round === lab.round) {
             bonus.setLastKiller(msg.killerId);
@@ -312,13 +317,13 @@
                 lab.enabled = enabled;
                 ui.setEnabled && ui.setEnabled(enabled);
             }
-            if (enabled && (patched || lab.round !== msg.espRound)) {
+            if (enabled && (entering || patched || lab.round !== msg.espRound)) {
                 lab.round = msg.espRound;
                 ui.resetLesson();
                 if (patched) ui.onPatched(version);
                 else ui.restoreGuide();
+                ui.openLesson();
             }
-            if (entering && lab.round && window.location?.pathname === '/esp-test.html') ui.openTest();
             if (enabled && lab.live) {
                 bonus.snapshot(mem.lastState,mem.myId);
                 ui.level(mem.lastState[mem.myId]?.espLevel);
@@ -330,7 +335,8 @@
     function reportStep(step) {
         if (step <= lab.step) return;
         lab.step = step;
-        if (window.GameNet && GameNet.sendLabProgress) GameNet.sendLabProgress(step,lab.round);
+        // The student may keep experimenting in Part 2 until they open Part 3.
+        if (step !== 2) GameNet.sendLabProgress(step,lab.round);
         if (step === 3) {
             bonus.snapshot(mem.lastState,mem.myId);
             ui.unlockBonus();
@@ -514,7 +520,7 @@ for (let i = 0; i < count; i++) {
             el('small', {}, 'Ranked by kills, then orbs, then score'));
         document.body.append(hint, panel);
         let match, standings = [], held = false;
-        const available = () => match === 'intro' || (match === 'esp' && lab.live);
+        const available = () => match === 'intro' || (match === 'esp' && lab.joined);
         function paint() {
             if (!available()) held = false;
             hint.hidden = held || !available();
@@ -770,7 +776,7 @@ for (let i = 0; i < count; i++) {
             if (!Number.isFinite(v)) { ansMsg.className = 'err'; ansMsg.textContent = 'Enter a number like 0x10'; return; }
             if (v === mem.layout.SCORE) {
                 lab.offScore = v;
-                ansMsg.className = 'ok'; ansMsg.textContent = '✓ correct — OFF_SCORE is now usable in step 3';
+                ansMsg.className = 'ok'; ansMsg.textContent = '✓ OFF_SCORE unlocked. Next step joins your class at 0 points.';
                 reportStep(2);
             } else {
                 ansMsg.className = 'err'; ansMsg.textContent = '✗ not the score offset (yet)';
@@ -824,7 +830,7 @@ for (let i = 0; i < count; i++) {
             if (btn.textContent!==caption) btn.textContent=caption;
         };
         const c3 = el('div', { class: 'card' },
-            el('h3', {}, el('span', {}, '3 · Build the ESP'), el('span', { id: 'cl-s3' })),
+            el('h3', {}, el('span', {}, '3 · Build the ESP · Multiplayer'), el('span', { id: 'cl-s3' })),
             guide, prompt, snippet, actions, bonus.panel, espMsg, hint3);
 
         function stopOverlay() {
@@ -923,13 +929,13 @@ for (let i = 0; i < count; i++) {
         });
         let teacher = false, checking = false, checkedRound;
         const skip = el('button', {style:'display:none;align-self:flex-end;margin:8px 10px 0',
-            onclick:()=>ui.restoreGuide(true)}, 'Skip all → Test Part 3');
+            onclick:()=>ui.restoreGuide(true)}, 'Teacher · Skip to ESP play');
         bd.append(skip, c1, c2, c3);
         let view = 1;
         // The protected API returns 401 silently for students. Never infer teacher
         // access from a URL parameter or a saved student preference.
-        async function checkTeacher(autoOpen = false) {
-            if (checking || !window.fetch || (!autoOpen && checkedRound === lab.round)) return;
+        async function checkTeacher() {
+            if (checking || !window.fetch || checkedRound === lab.round) return;
             checking = true;
             const round = lab.round;
             try {
@@ -937,14 +943,17 @@ for (let i = 0; i < count; i++) {
                 if (!lab.enabled || round !== lab.round) return;
                 checkedRound = round;
                 teacher = response.ok;
-                if (teacher && autoOpen) ui.restoreGuide(true);
-                else ui.refreshSteps();
+                ui.refreshSteps();
             } catch { /* The regular lesson remains available offline. */ }
             finally { checking = false; }
         }
 
         function showStep(n) {
             if (lab.step < n - 1) return;          // locked
+            if (n === 3 && !lab.joined) {
+                lab.joined = true;
+                GameNet.sendLabProgress(2, lab.round);
+            }
             view = n;
             syncLive();
             if (n === 3) { saveGuide(); renderGuide(); }
@@ -1017,6 +1026,7 @@ for (let i = 0; i < count; i++) {
             btn.textContent='Challenge 2: ESP (F2)';
             attached = false;
             lab.step = part = unlocked = 0;
+            lab.joined = false;
             lab.dumpedLayout = lab.offScore = undefined;
             answers.fill('');
             hits = null;
@@ -1035,7 +1045,7 @@ for (let i = 0; i < count; i++) {
             btn.style.display = on ? '' : 'none';
             if (!on) { teacher = false; checkedRound = undefined; win.style.display = 'none'; syncLive(); }
         };
-        ui.openTest = () => checkTeacher(true);
+        ui.openLesson = () => toggle(true);
 
         function toggle(force) {
             if (!lab.enabled) return;

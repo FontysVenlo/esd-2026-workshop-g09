@@ -1,4 +1,5 @@
 'use strict';
+const {pickupRadius} = require('./public/race-course');
 
 // Scripted Part 5 reveal. Count actual pickups only during the final run.
 const AUTO_LOOT_LIMIT = 30;
@@ -22,7 +23,7 @@ function fieldMove(p, oldX, oldY, send) {
     const s = p.lab1;
     const dx = p.x-oldX, dy = p.y-oldY, length = Math.hypot(dx,dy);
     const auto = s.reportedControl === 'auto' && !s.completed;
-    const radius = 42 + 32 * Math.sqrt(p.score/25);
+    const radius = pickupRadius(p.score);
     for (const orb of s.orbs) {
         const x = orb.x-oldX, y = orb.y-oldY;
         const t = length ? Math.min(1,Math.max(0,(x*dx+y*dy)/(length*length))) : 0;

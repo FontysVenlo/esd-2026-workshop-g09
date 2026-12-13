@@ -39,7 +39,8 @@ Start **Full lesson** once. Students advance individually with Next step and can
 revisit unlocked parts with the numbered buttons. F3 hides or shows the panel.
 Drag the title bar to move it and the lower-right corner to resize it.
 
-1. **Race GH**. Start a three-second countdown and collect four ordered orbs.
+1. **Race GH**. Start a three-second countdown and collect all four orbs in
+   any order. Each orb counts once. GH follows its usual route.
    Finishing behind GH still counts. The server replaces the course with 96
    respawning orbs and the client removes GH.
 2. **Read your position**. Move the mouse outside the panel to steer. Collect
@@ -66,28 +67,29 @@ The trigger is scripted for teaching and does not infer human behaviour.
 
 Ask the class what the server observes when the bot moves. Then ask what it
 could observe if the code only reads game data and draws on the screen.
-Enable **Start human-only multiplayer ESP** in Challenge 2. This clears freezes,
-resets scores and removes GH, even if the intro timer was still running.
+Click **Start Challenge 2** in the admin panel. This opens the lesson in every
+game tab, clears freezes, resets scores and removes GH. Late arrivals start in
+Part 1. The admin panel shows how many students have joined multiplayer.
 **Unfreeze all players** also releases flagged students without resetting the class.
 
-Students press **F2** for Challenge 2. After the first two exercises, each
-student completes **List → Entry → Score → Line** at their own pace. Each
+Parts 1 and 2 use individual orb fields so students can change their own score.
+Opening Part 3 joins the shared human-only match at zero points in the same tab.
+Hold **Tab** outside text fields for the top ten. Each student completes
+**List → Entry → Score → Line** at their own pace. Each
 correct answer unlocks the next step. A refresh in the same tab keeps the
 completed answers until a new lesson, reset or patch.
 
-Choose **Try it live** to see the congratulations panel. **Play with ESP** starts
-the shared game with white lines to classmates. Lines and tags stay white
+Choose **Try it live** to see the congratulations panel. **Play with ESP** draws
+white lines to classmates. Lines and tags stay white
 through the first three bonuses. **Play without ESP** hides the entire overlay. Use **F2** to reopen
 the panel and hold **Tab** outside text fields for the top ten. The teacher's
 completion indicator counts live ESP use with at least one other player.
 
 ### Optional ESP workshop
 
-Teachers can use **Skip all → Test Part 3** under Challenge 2 in the admin panel.
-It opens the congratulations panel in a new tab, joining an active ESP match or
-using sample players when the class is in another activity. In a signed-in teacher
-browser the shortcut also appears in the F2 panel before completion. It only
-skips the current player's main steps.
+During Challenge 2, signed-in teachers can select **Teacher · Skip to ESP play**
+in their own **F2** panel. This joins the live class match in that tab and opens
+the congratulations panel. Other students keep their own progress.
 
 Choose **More challenge?** for one optional task at a time.
 
@@ -187,8 +189,11 @@ imports and child workers. The server never executes submitted JavaScript. Worke
 are not hard memory quotas; a student can still damage their own browser with bad
 code. Worker output is validated in both the Worker and main page before sending.
 
-The framework sends 10 movement updates/second and receives up to 10 snapshots/
-second. Rendering interpolates snapshots without additional network traffic. Course
+The five student parts send up to 20 movement updates per second and receive
+up to 10 snapshots per second. The browser draws each step locally and corrects
+it when the server acknowledges that input. The server counts pickups and
+decides when a race finishes. The optional teacher exercises use the original
+ordered course and server positions. Course
 data is sent only at setup/reconnect/restart; taken-orb deltas are event messages.
 The five-part lesson sends the full orb field on entry and reconnect. Individual
 orb pickups update positions using the existing game events.

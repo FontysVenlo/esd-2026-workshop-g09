@@ -63,6 +63,24 @@
     </div>
 
     <div class="card">
+        <h2>Challenge 2: ESP</h2>
+        <p>Everyone starts in their current game tab. Parts 1 and 2 are solo. Opening Part 3 joins the class match without GH. Students can play or try optional bonuses.</p>
+        <button id="startEsp" disabled onclick="setEsp(true)">Start Challenge 2</button>
+        <button id="stopEsp" hidden onclick="setEsp(false)">End Challenge 2</button>
+        <p class="status" id="espStatus" aria-live="polite">Loading...</p>
+        <details><summary>Teacher tools and answers</summary>
+            <p>To test Part 3, open F2 in your own game tab and select Teacher · Skip to ESP play. This affects only your player.</p>
+            <p>Game version <span id="gameVersion" class="status">1</span>  |  dumper knows <span id="dumperVersion" class="status">1</span> <span id="dumperEta"></span></p>
+            <label>Dumper delay after a patch (seconds): <input type="number" id="dumperDelay" value="180" min="0" max="1800" style="width:80px"></label>
+            <button class="warn" onclick="labAction('patch', { dumperDelaySec: Number(document.getElementById('dumperDelay').value) })">Patch game (shuffle offsets)</button>
+            <button onclick="labAction('release-dumper')">Release dumper now</button>
+            <button onclick="if (confirm('Back to version 1 and clear everyone\'s lab progress?')) labAction('reset')">Reset lab</button>
+            <div style="margin-top:14px">Answer key for the current version:</div>
+            <table class="key" id="answerKey"></table>
+        </details>
+    </div>
+
+    <div class="card">
         <h2>Block 1: Architecture</h2>
         <label>
             Authority Mode: 
@@ -98,27 +116,10 @@
         <label><input type="checkbox" id="botDetector" onchange="updateConfig()"> Enable Bot Detector (Rigid Input Check)</label>
     </div>
 
-    <div class="card">
-        <h2>Challenge 2: Cheat Lab (memory &amp; ESP)</h2>
-        <form action="/esp-test.html" target="_blank" rel="noopener">
-            <button type="submit">Skip all → Test Part 3</button>
-        </form>
-        <p>Opens the congratulations panel in a new tab. Choose More challenge? to test the eight optional levels. Uses sample players when ESP is off.</p>
-        <label><input type="checkbox" id="cheatLab" onchange="updateConfig(this)"> Start human-only multiplayer ESP (F2)</label>
-        <p>Starts a fresh game without GH or freezes. Hold Tab in the final step for the top 10. Each bonus level adds 10% speed and 0.5× orb points. During ESP the server controls movement and scoring with prediction off.</p>
-        <p>Game version <span id="gameVersion" class="status">1</span>  |  dumper knows <span id="dumperVersion" class="status">1</span> <span id="dumperEta"></span></p>
-        <label>Dumper delay after a patch (seconds): <input type="number" id="dumperDelay" value="180" min="0" max="1800" style="width:80px"></label>
-        <button class="warn" onclick="labAction('patch', { dumperDelaySec: Number(document.getElementById('dumperDelay').value) })">Patch game (shuffle offsets)</button>
-        <button onclick="labAction('release-dumper')">Release dumper now</button>
-        <button onclick="if (confirm('Back to version 1 and clear everyone\'s lab progress?')) labAction('reset')">Reset lab</button>
-        <div style="margin-top:14px">Answer key for the current version:</div>
-        <table class="key" id="answerKey"></table>
-    </div>
-
 <script>window.CHEATLAB_ADMIN = true;</script>
 <script src="/cheatlab.js"></script>
 <script>
-const CONTROL_IDS = ['authority', 'latency', 'packetLoss', 'prediction', 'interpolation', 'cheat_access', 'botDetector', 'cheatLab'];
+const CONTROL_IDS = ['authority', 'latency', 'packetLoss', 'prediction', 'interpolation', 'cheat_access', 'botDetector'];
 
 let lastLab1Round = -1;
 function renderLab1(data) {
@@ -194,6 +195,12 @@ async function loadConfig() {
 function hex(n) { return '0x' + n.toString(16).toUpperCase().padStart(2, '0'); }
 
 function renderLab(lab) {
+    document.getElementById('startEsp').hidden = lab.cheatLab;
+    document.getElementById('startEsp').disabled = false;
+    document.getElementById('stopEsp').hidden = !lab.cheatLab;
+    document.getElementById('espStatus').textContent = lab.cheatLab
+        ? `Running · ${lab.joined} of ${lab.connected} in multiplayer`
+        : `Ready · ${lab.connected} connected`;
     document.getElementById('gameVersion').textContent = lab.gameVersion;
     document.getElementById('dumperVersion').textContent = lab.dumperVersion;
     document.getElementById('dumperEta').textContent = lab.dumperVersion < lab.gameVersion
@@ -209,7 +216,26 @@ function renderLab(lab) {
 }
 
 async function refreshLab() {
-    try { renderLab(await (await adminFetch('/api/lab')).json()); } catch (e) { /* ignore */ }
+    try {
+        const response = await adminFetch('/api/lab');
+        if (!response.ok) throw new Error();
+        renderLab(await response.json());
+    } catch { document.getElementById('espStatus').textContent = 'Challenge 2 connection unavailable.'; }
+}
+
+async function setEsp(enabled) {
+    const button = document.getElementById(enabled ? 'startEsp' : 'stopEsp');
+    button.disabled = true;
+    try {
+        const response = await adminFetch('/api/config', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({cheatLab: enabled})
+        });
+        if (!response.ok) throw new Error();
+        await Promise.all([refreshLab(), refreshLab1()]);
+    } catch {
+        document.getElementById('espStatus').textContent = 'Could not change Challenge 2. Try again.';
+    } finally { button.disabled = false; }
 }
 
 async function labAction(action, body) {
@@ -225,7 +251,7 @@ loadConfig();
 refreshLab();
 setInterval(refreshLab, 1000);
 
-async function updateConfig(control) {
+async function updateConfig() {
     const config = {
         authority: document.getElementById('authority').value,
         latency: parseInt(document.getElementById('latency').value),
@@ -242,7 +268,7 @@ async function updateConfig(control) {
     await adminFetch('/api/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(control?.id === 'cheatLab' ? {cheatLab: control.checked} : config)
+        body: JSON.stringify(config)
     });
 }
 </script>
