@@ -86,7 +86,7 @@ Common mistakes: forgetting `const` before `d`, a typo in `closestOrb`, or savin
 
 Write `move(me, target, maxStep)`. It must return your next position, one step toward the orb from Part 3, **without breaking the speed limit** `maxStep`.
 
-The template already gives you `dx`, `dy` (how far the orb is on each axis) and `length` (how far it is in total). Replace both `null`s: first `fraction` (how much of the way you can go in this update), then the `y` line.
+The template already gives you `dx`, `dy` (how far the orb is on each axis) and `length` (how far it is in total). Replace the two `null`s marked **①** and **②**: ① `fraction`, how much of the way you can go in this update, and ② the `y` line.
 
 * Example: you are at (0, 0), the orb is at (30, 40), so `length` is 50. If `maxStep` is 20, you can go 20 / 50 = 0.4 of the way, so you land on (12, 16).
 * `Math.min(a, b)` gives the smaller number: `Math.min(1, 0.4)` is `0.4` and `Math.min(1, 3)` is `1`.
@@ -172,7 +172,11 @@ Only one result lives inside your player object, between `me` and `me + 0x40`. C
 <details>
 <summary>Solution</summary>
 
-In the default game version the answer is **`OFF_SCORE = 0x14`**. If your teacher has "patched" the game, all offsets move and you have to scan again. That's exactly why real cheats break after every game update.
+Every player gets their own random memory layout, so your answer is probably different from your neighbour's. It is always a multiple of 4 between `0x08` and `0x34`, for example `0x14`.
+
+The method: after your scans, the one result between `me` and `me + 0x40` is your score. Type `hex(RESULT - me)` in the console, and that's your `OFF_SCORE`.
+
+If your teacher "patches" the game, all offsets move again and you have to redo the scan. That's exactly why real cheats break after every game update.
 
 </details>
 

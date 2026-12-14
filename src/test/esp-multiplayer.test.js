@@ -151,8 +151,14 @@ test('four gated ESP answers lead to a live, human-only overlay and individual T
     const s = student(storage), peer = student();
     s.state('esp'); peer.state('esp');
     s.click('① Attach to workshop-game'); s.click('② Run dumper'); s.click('Next step →');
-    s.nodes.find(n=>n.attrs.placeholder==='0x__').value='0x14';
-    s.click('Check');
+    // Offsets are random per student: find OFF_SCORE the way a student would, by trying slots.
+    const offsetInput=s.nodes.find(n=>n.attrs.placeholder==='0x__');
+    const found=()=>s.byId('cheatlab').textContent.includes('✓ OFF_SCORE unlocked');
+    for (let off=0x08; off<0x40 && !found(); off+=4) {
+        offsetInput.value='0x'+off.toString(16);
+        s.click('Check');
+    }
+    assert.ok(found());
     assert.deepEqual(s.progress,[1]);
     assert.equal(s.tab(),false);
     s.click('Next step →');

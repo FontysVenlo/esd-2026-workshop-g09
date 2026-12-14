@@ -114,7 +114,7 @@
         for (const c of MOVE_CASES) {
             const {move} = lesson(distance,{lineTo(){}},(from,to)=>movementStep(from,to,c.maxStep,1));
             const got = move({...c.me,score:0},{...c.target,id:1,val:1},c.maxStep);
-            if (got?.y === null) throw new Error('Replace null on the fraction and y lines. Use the x line as your example for y.');
+            if (got?.y === null) throw new Error('Replace the nulls marked ① (fraction) and ② (the y line). Use the x line as your example for y.');
             if (!got || !Number.isFinite(got.x) || !Number.isFinite(got.y)) throw new Error('Return a position with numeric x and y.');
             if (distance(got,c.expect) > 0.01) {
                 const show = q => '(' + Math.round(q.x*100)/100 + ', ' + Math.round(q.y*100)/100 + ')';
@@ -146,7 +146,7 @@
             const maxStep = r.world.speed*dt;
             const point = move({...origin},target,maxStep);
             if (point?.y === null) {
-                error = 'Replace null on the fraction and y lines. Use the x line as your example for y.';
+                error = 'Replace the nulls marked ① (fraction) and ② (the y line). Use the x line as your example for y.';
             } else if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) {
                 error = 'Return a position with numeric x and y.';
             } else if (distance(origin,point) > maxStep + 0.01) {

@@ -266,7 +266,7 @@ test('same editor runs both functions on the live field, then a server freeze en
     assert.match(s.editor.value,/function move/);
     s.click('Run');await flush();await s.advance();
     assert.ok(s.panel(5).disabled);
-    assert.ok(s.nodes.some(n=>n.textContent?.includes('Replace null on the fraction and y lines')));
+    assert.ok(s.nodes.some(n=>n.textContent?.includes('Replace the nulls marked ①')));
     const filled=s.editor.value.replace('const fraction = null','const fraction = Math.min(1, maxStep / length)').replace('y: null','y: me.y + dy * fraction');
     s.write(filled);
     s.click('3');assert.equal(s.editor.value,targetSource);

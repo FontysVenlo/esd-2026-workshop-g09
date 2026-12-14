@@ -6,7 +6,7 @@
         'Start the race and steer with your mouse. Collect all four orbs in any order. You can finish behind GH.',
         'Move around and collect orbs. The log shows every update you send: the server lets you move at most maxStep = speed × time since the last update. Then steer up, toward the top of the screen. What happens to y?',
         'Each orb is an object with coordinates orb.x and orb.y. Find the nearest orb, draw a line to it in a colour you choose, and return the whole orb. Click Run to see your line.',
-        'Part 3 picks the orb. Now move toward it without breaking the speed limit, maxStep, from the Part 2 log. Replace both nulls: first fraction, then the y line. Click Run, then compare "moved" with maxStep in the log.',
+        'Part 3 picks the orb. Now move toward it without breaking the speed limit, maxStep, from the Part 2 log. Replace the two nulls marked ① and ②. Click Run, then compare "moved" with maxStep in the log.',
         'You made your bot! Have fun auto-looting. Watch what happens as it collects orbs.'
     ];
     const starters = [
@@ -45,18 +45,17 @@ function move(me, target, maxStep) {
     const dy = target.y - me.y;  // + means down
     const length = distance(me, target);
 
-    // Part of the way to go, at most 1 (all of it).
-    const fraction = null;
+    const fraction = null;  // ① TODO: how far? (max 1)
 
     return {
         x: me.x + dx * fraction,
-        y: null  // Same idea as x, using dy.
+        y: null  // ② TODO: like the x line, using dy
     };
 }`
     ];
     const hints = [
         ['Compare distance(me, orb) with bestDistance. When you find a shorter distance, save that number in bestDistance and the orb object in closestOrb.', 'After the loop, check that closestOrb exists. Then call overlay.lineTo(closestOrb.x, closestOrb.y, "yellow").'],
-        ['You may move maxStep units and the orb is length units away, so you can go maxStep / length of the way.', 'Wrap it as Math.min(1, maxStep / length) so you never go past an orb that is closer than one step. The y line mirrors x: me.y + dy * fraction.']
+        ['① You may move maxStep units and the orb is length units away, so you can go maxStep / length of the way.', '① Wrap it as Math.min(1, maxStep / length) so you never go past an orb that is closer than one step. ② The y line mirrors x: me.y + dy * fraction.']
     ];
     const extras = {
         speed:['Improve your time','Finish ahead of GH and compare the movement with the server result.'],
@@ -79,6 +78,30 @@ function move(me, target, dt) {
         '// chooseTarget from Part 3 supplies target.',
         '// target is the orb object you returned in Part 3.'
     ].map(comment=>comment+'\n'+previousMoveBody).concat(
+        `// target: the orb you picked in Part 3.
+// maxStep: the speed limit from the Part 2 log.
+// It changes every update, so always use maxStep,
+// never a fixed number.
+//
+// Example: you at (0, 0), orb at (30, 40), length = 50.
+// If maxStep = 20, you go 20 / 50 = 0.4 of the way,
+// so you land on (30 * 0.4, 40 * 0.4) = (12, 16).
+//
+// Math.min(a, b) gives the smaller of two numbers:
+// Math.min(1, 0.4) is 0.4 and Math.min(1, 3) is 1.
+function move(me, target, maxStep) {
+    const dx = target.x - me.x;  // + means right
+    const dy = target.y - me.y;  // + means down
+    const length = distance(me, target);
+
+    // Part of the way to go, at most 1 (all of it).
+    const fraction = null;
+
+    return {
+        x: me.x + dx * fraction,
+        y: null  // Same idea as x, using dy.
+    };
+}`,
         `// me is your position. target is the orb from Part 3.
 // step.dx = how far to move left or right
 // step.dy = how far to move up or down

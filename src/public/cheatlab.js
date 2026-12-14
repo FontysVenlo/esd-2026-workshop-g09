@@ -45,12 +45,10 @@
         return a;
     }
 
-    function layoutFor(version) {
-        if (version <= 1) {
-            return { LOCAL_PLAYER: 0x40, ENTITY_LIST: 0x48, CAMERA: 0x60,
-                     POS_X: 0x08, POS_Y: 0x0C, SCORE: 0x14, CODE: 0x1C, FROZEN: 0x20 };
-        }
-        const r = rng(0x5EED0000 + version * 7919);
+    // Every student (browser tab) gets their own layout, so nobody can copy a neighbour's
+    // offsets. A teacher "patch" (new version) reshuffles it again for everyone.
+    function layoutFor(version, seed = 0) {
+        const r = rng((seed ^ (0x5EED0000 + version * 7919)) >>> 0);
         const globals = shuffled([...Array(120).keys()], r).slice(0, 3).map(n => 0x100 + n * 0x20);
         const slots = shuffled([0x08, 0x10, 0x18, 0x20, 0x28, 0x30], r);
         return {
@@ -68,6 +66,17 @@
     }
 
     const MODULE_NAME = 'workshop-game';
+    // Stays the same for this tab, so a refresh keeps the student's offsets and answers.
+    const LAYOUT_SEED = (() => {
+        const key = 'workshop.esp.seed';
+        try {
+            const saved = Number(sessionStorage.getItem(key));
+            if (Number.isInteger(saved) && saved > 0) return saved;
+            const fresh = 1 + Math.floor(Math.random() * 0x7FFFFFFE);
+            sessionStorage.setItem(key, String(fresh));
+            return fresh;
+        } catch { return 1 + Math.floor(Math.random() * 0x7FFFFFFE); }
+    })();
     const SCAN_START = 'Eat an orb first (a score of 0 matches almost everything). Type the score shown at the top of the screen, then press Enter or First scan.';
     const MODULE_SIZE = 0x4000;
     const HEAP_SIZE = 0x40000;
@@ -129,7 +138,7 @@
 
         rebuild(version) {
             this.version = version;
-            this.layout = layoutFor(version);
+            this.layout = layoutFor(version, LAYOUT_SEED);
             // "ASLR": module and heap land somewhere new every launch / patch
             this.moduleBase = (0x10000000 + Math.floor(Math.random() * 0x2FFF) * 0x10000) >>> 0;
             this.heapBase = (0x40000000 + Math.floor(Math.random() * 0x2FFF) * 0x10000) >>> 0;
@@ -955,7 +964,7 @@ for (let i = 0; i < count; i++) {
         function runDumper(testing = false) {
             if (!attached) { dumpOut.style.display = ''; dumpOut.textContent = 'Attach to the game first.'; return; }
             const v = testing === true ? mem.version : Math.min(lab.dumperVersion, mem.version);
-            const d = layoutFor(v);
+            const d = layoutFor(v, LAYOUT_SEED);
             lab.dumpedLayout = d;
             const stale = v < mem.version;
             dumpOut.style.display = '';

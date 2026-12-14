@@ -77,7 +77,7 @@
             <button class="warn" onclick="labAction('patch', { dumperDelaySec: Number(document.getElementById('dumperDelay').value) })">Patch game (shuffle offsets)</button>
             <button onclick="labAction('release-dumper')">Release dumper now</button>
             <button onclick="if (confirm('Back to version 1 and clear everyone\'s lab progress?')) labAction('reset')">Reset lab</button>
-            <div style="margin-top:14px">Answer key for the current version:</div>
+            <div style="margin-top:14px">Answer key (offsets are different for every student; each student's dumper shows their own, and OFF_SCORE = hex(score address − me)):</div>
             <table class="key" id="answerKey"></table>
         </details>
     </div>
@@ -244,10 +244,8 @@ function renderLab(lab) {
     document.getElementById('dumperVersion').textContent = lab.dumperVersion;
     document.getElementById('dumperEta').textContent = lab.dumperVersion < lab.gameVersion
         ? `(dumper update in ${Math.ceil(lab.dumperReadyInMs / 1000)}s)` : '';
-    const L = window.CheatLabLayout(lab.gameVersion);
     const rows = [
-        ['OFF_LOCAL_PLAYER', L.LOCAL_PLAYER], ['OFF_ENTITY_LIST', L.ENTITY_LIST], ['OFF_CAMERA', L.CAMERA],
-        ['OFF_POS_X', L.POS_X], ['OFF_POS_Y', L.POS_Y], ['OFF_SCORE', L.SCORE], ['OFF_CODE', L.CODE],
+        ['OFF_SCORE', 'different per student: scan for the score, then hex(address − me)'],
         ['ESP blanks', 'OFF_ENTITY_LIST  |  8  |  OFF_SCORE  |  lineTo']
     ];
     document.getElementById('answerKey').innerHTML = rows
