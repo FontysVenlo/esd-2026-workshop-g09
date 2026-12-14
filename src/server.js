@@ -1,6 +1,7 @@
 const express = require('express');
 const http = require('http');
 const path = require('path');
+const crypto = require('crypto');
 const WebSocket = require('ws');
 const compression = require('compression');
 const createAuthorityLab = require('./authority-lab');
@@ -15,10 +16,11 @@ app.use(compression());
 app.use(express.json());
 
 // --- BASIC AUTHENTICATION MIDDLEWARE ---
-// Override with environment variables before the workshop, e.g.
-//   ADMIN_USER=admin ADMIN_PASS=something-else npm start
+// The admin password lives only in the environment, never in the repository:
+//   ADMIN_PASS=... npm start      (set it in the Render dashboard for the deployment)
+// Without ADMIN_PASS, every run gets a random temporary password, printed once to the server console.
 const ADMIN_USER = process.env.ADMIN_USER || "admin";
-const ADMIN_PASS = process.env.ADMIN_PASS || '123456';
+const ADMIN_PASS = process.env.ADMIN_PASS || crypto.randomBytes(12).toString('base64url');
 
 const adminAuth = (req, res, next) => {
     const authHeader = req.headers.authorization || "";
@@ -1055,5 +1057,5 @@ server.listen(PORT, process.env.HOST || '0.0.0.0', () => {
     console.log(`Workshop server running at http://localhost:${server.address().port}`);
     console.log(`Admin switchboard: http://localhost:${PORT}/admin.html`);
     console.log(`Scoreboard:        http://localhost:${PORT}/scoreboard.html`);
-    if (!process.env.ADMIN_PASS) console.log(`Admin login: ${ADMIN_USER} / ${ADMIN_PASS}`);
+    if (!process.env.ADMIN_PASS) console.log(`No ADMIN_PASS set. Temporary admin password for this run: ${ADMIN_PASS}`);
 });

@@ -150,7 +150,7 @@ test('four gated ESP answers lead to a live, human-only overlay and individual T
     const storage = new Map();
     const s = student(storage), peer = student();
     s.state('esp'); peer.state('esp');
-    s.click('Attach to workshop-game'); s.click('Run dumper'); s.click('Next step →');
+    s.click('① Attach to workshop-game'); s.click('② Run dumper'); s.click('Next step →');
     s.nodes.find(n=>n.attrs.placeholder==='0x__').value='0x14';
     s.click('Check');
     assert.deepEqual(s.progress,[1]);

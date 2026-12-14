@@ -4,9 +4,9 @@
     const titles = ['Race GH', 'Read your position', 'Choose a target', 'Move to your target', 'Auto-loot'];
     const tasks = [
         'Start the race and steer with your mouse. Collect all four orbs in any order. You can finish behind GH.',
-        'Move around and collect orbs. Watch your position change. Which coordinate changes when you move left or right?',
+        'Move around and collect orbs. The log shows every update you send: the server lets you move at most maxStep = speed × time since the last update. Then steer up, toward the top of the screen. What happens to y?',
         'Each orb is an object with coordinates orb.x and orb.y. Find the nearest orb, draw a line to it in a colour you choose, and return the whole orb. Click Run to see your line.',
-        'Part 3 picks the orb. Now move toward it. The x line is done for you. Replace null on the y line, then click Run to collect an orb.',
+        'Part 3 picks the orb. Now move toward it without breaking the speed limit, maxStep, from the Part 2 log. Replace both nulls: first fraction, then the y line. Click Run, then compare "moved" with maxStep in the log.',
         'You made your bot! Have fun auto-looting. Watch what happens as it collects orbs.'
     ];
     const starters = [
@@ -14,6 +14,9 @@
 // { id: 7, x: 3, y: 4, val: 1 }
 // orb.x is 3, orb.y is 4, distance(me, orb) is 5.
 // overlay.lineTo(x, y, "green") draws from you to (x, y).
+// New variable? Declare it once with const or let:
+//   const d = 5;   never changes
+//   let n = 0;     can change later
 function chooseTarget(me, orbs) {
     let closestOrb = null;       // Orb object or null
     let bestDistance = Infinity; // Number
@@ -26,24 +29,34 @@ function chooseTarget(me, orbs) {
     // Draw a line using closestOrb.x and closestOrb.y.
     return closestOrb;
 }`,
-`// me is your position. target is the orb from Part 3.
-// step.dx = how far to move left or right
-// step.dy = how far to move up or down
+`// target: the orb you picked in Part 3.
+// maxStep: the speed limit from the Part 2 log.
+// It changes every update, so always use maxStep,
+// never a fixed number.
 //
-// Example: start at (10, 20), move by (+3, -2).
-// Your new position is (13, 18).
-function move(me, target) {
-    const step = stepToward(me, target);
+// Example: you at (0, 0), orb at (30, 40), length = 50.
+// If maxStep = 20, you go 20 / 50 = 0.4 of the way,
+// so you land on (30 * 0.4, 40 * 0.4) = (12, 16).
+//
+// Math.min(a, b) gives the smaller of two numbers:
+// Math.min(1, 0.4) is 0.4 and Math.min(1, 3) is 1.
+function move(me, target, maxStep) {
+    const dx = target.x - me.x;  // + means right
+    const dy = target.y - me.y;  // + means down
+    const length = distance(me, target);
+
+    // Part of the way to go, at most 1 (all of it).
+    const fraction = null;
 
     return {
-        x: me.x + step.dx,
-        y: null  // Replace null with your new y position.
+        x: me.x + dx * fraction,
+        y: null  // Same idea as x, using dy.
     };
 }`
     ];
     const hints = [
         ['Compare distance(me, orb) with bestDistance. When you find a shorter distance, save that number in bestDistance and the orb object in closestOrb.', 'After the loop, check that closestOrb exists. Then call overlay.lineTo(closestOrb.x, closestOrb.y, "yellow").'],
-        ['Start with your current height, me.y. The vertical change is step.dy. It can be positive or negative.', 'Follow the x line. Replace null with me.y + step.dy.']
+        ['You may move maxStep units and the orb is length units away, so you can go maxStep / length of the way.', 'Wrap it as Math.min(1, maxStep / length) so you never go past an orb that is closer than one step. The y line mirrors x: me.y + dy * fraction.']
     ];
     const extras = {
         speed:['Improve your time','Finish ahead of GH and compare the movement with the server result.'],
@@ -65,15 +78,29 @@ function move(me, target, dt) {
     const previousMoveStarters = [
         '// chooseTarget from Part 3 supplies target.',
         '// target is the orb object you returned in Part 3.'
-    ].map(comment=>comment+'\n'+previousMoveBody);
+    ].map(comment=>comment+'\n'+previousMoveBody).concat(
+        `// me is your position. target is the orb from Part 3.
+// step.dx = how far to move left or right
+// step.dy = how far to move up or down
+//
+// Example: start at (10, 20), move by (+3, -2).
+// Your new position is (13, 18).
+function move(me, target) {
+    const step = stepToward(me, target);
+
+    return {
+        x: me.x + step.dx,
+        y: null  // Replace null with your new y position.
+    };
+}`);
     const progressKey = 'lab1-field-progress-v1';
     let lab, course, playerId, me, orbs = [], lessonId, stage = 'off', round, attempt, seq = 0;
     let page = 0, unlocked = 0, flagged = false, running = false, worker, pending, timeout, request = 0;
     let lastTick = performance.now(), point, startPending = false, requestedAt, initialPickups;
     let returnPage = null;
     let useBot = false, useEdit = false, override = false, paths = [];
-    let win, toggle, banner, heading, task, progress, status, next, race, quiz, coding, editor, hint, controls, steps;
-    let finale, extra, editEditor, log, overlay, partStatus, code, freezeScreen, freezeResult;
+    let youMarker, win, toggle, banner, heading, task, progress, status, next, race, quiz, coding, editor, hint, controls, steps;
+    let motionLog, logLines=[], lastLogAt=0, lessonWorld=null, finale, extra, editEditor, log, overlay, partStatus, code, freezeScreen, freezeResult;
     const pills = [];
     const el = (tag, attrs={}, ...children) => {
         const node = document.createElement(tag);
@@ -130,6 +157,8 @@ function move(me, target, dt) {
         task.textContent = optional ? optional[1] : tasks[i];
         steps.hidden = !!optional;
         quiz.hidden = i!==1;
+        motionLog.hidden = i!==1 && i!==3;
+        logLines=[]; motionLog.textContent='Move your mouse outside this panel to start the log.';
         race.hidden = (i!==0 && !optional) || (lab.field && stage!=='observe');
         coding.hidden = i!==2 && i!==3;
         finale.hidden = i!==4 || flagged;
@@ -171,7 +200,7 @@ function move(me, target, dt) {
         if (!message.lab1) {
             if (lab) stop();
             stage='off'; lab=null; flagged=false;
-            banner.hidden = win.hidden = toggle.hidden = freezeScreen.hidden = true;
+            banner.hidden = youMarker.hidden = win.hidden = toggle.hidden = freezeScreen.hidden = true;
             return;
         }
         const wasField = lab?.field;
@@ -208,14 +237,16 @@ function move(me, target, dt) {
             say((lab.won ? 'You beat GH!' : 'Race finished!') + ' Race again or continue to Part 2.', 'ok');
         }
         if (page===3 && running && lab.botPickups>initialPickups) {
-            stop(); complete(3);
+            stop(); complete(3); hint.textContent='';
             say('Your bot collected an orb! Click Next step to let it run.', 'ok');
         }
         const countdown = !lab.field && lab.elapsed<0;
         banner.hidden = me.frozen || !(countdown || lab.racing && lab.elapsed<650);
         banner.textContent = countdown ? String(Math.ceil(-lab.elapsed/1000)) : 'GO!';
+        // GH starts on top of the student, so point out which ball is theirs.
+        youMarker.hidden = me.frozen || lab.field || !(countdown || lab.ready || lab.racing && lab.elapsed<1500);
         race.disabled = !!(me.frozen || countdown || startPending);
-        race.textContent = lab.field ? 'Race GH again' : lab.ready ? 'Start race' : 'Restart race';
+        race.textContent = lab.field ? 'Race GH again' : countdown || startPending ? 'Starting…' : lab.ready ? 'Start race' : 'Restart race';
         if (flagged) return;
         if (me.frozen) progress.textContent = 'Paused by your teacher';
         else if (page===4 && lab.autoPickups!=null) progress.textContent = 'Orbs auto-looted: '+lab.autoPickups;
@@ -271,10 +302,11 @@ function move(me, target, dt) {
                 draw(r.lines);
                 if (r.error) { say(r.error,'err'); return; }
                 if (page===2) {
-                    complete(2);
+                    complete(2); hint.textContent='';
                     say('Your line points to the closest orb. Click Next step to add movement.','ok');
                 } else if (page===3 || page===4) {
                     say(page===3 ? 'Moving to your target…' : 'Auto-looting…','ok');
+                    if (lessonWorld) logStep(lessonWorld.dt,lessonWorld.me,r.position);
                     transmit(r.position,page===4 ? 'auto' : 'bot');
                 }
             } else if (r.kind==='result' && !lab.field && lab.racing && !override) {
@@ -344,17 +376,37 @@ function move(me, target, dt) {
         const origin=localPlayer();
         const msg=manual(dt,origin);
         if (lab.field) {
-            if (page<3 || !running) transmit(msg,'manual');
+            if (page<3 || !running) {
+                transmit(msg,'manual');
+                logStep(dt,origin,msg);
+            }
             if (running && !pending && page>=2 && orbs.length) {
+                lessonWorld={dt,me:origin};
                 post({kind:'lesson',world:{me:origin,orbs,dt,speed:window.RaceCourse.normalSpeed}});
             }
         } else if (running && !override) {
             if (!pending) post({kind:'tick',msg,world:{me,dt,next:lab.next,orbs:course.checkpoints,speed:window.RaceCourse.normalSpeed}});
         } else transmit(msg,'manual');
     }
+    // A few readable lines per second, so students can watch maxStep change.
+    function logStep(dt,from,to) {
+        const now=performance.now();
+        if (now-lastLogAt<350 || motionLog.hidden) return;
+        lastLogAt=now;
+        const speed=window.RaceCourse.normalSpeed, maxStep=speed*dt, moved=Math.hypot(to.x-from.x,to.y-from.y);
+        logLines.push('+'+dt.toFixed(3)+' s  maxStep = '+speed+' × '+dt.toFixed(3)+' = '+maxStep.toFixed(1).padStart(4)+
+            '   moved '+moved.toFixed(1).padStart(4)+(moved>maxStep+0.01 ? '  ✗ too far' : moved<0.05 && win.matches(':hover') ? '  (mouse on panel)' : ''));
+        while (logLines.length>(page===3 ? 3 : 5)) logLines.shift();
+        motionLog.textContent='Update log (speed '+speed+' units per second)\n'+logLines.join('\n');
+    }
     function codeInput(label) {
         const field=el('textarea',{'aria-label':label, spellcheck:'false',wrap:'off'});
         field.addEventListener('keydown',e=>{
+            if (e.key==='Enter' && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                if (field===editor) run(); else run(useBot,true);
+                return;
+            }
             if (e.key==='Tab') {
                 e.preventDefault();
                 field.setRangeText('  ',field.selectionStart,field.selectionEnd,'end');
@@ -365,7 +417,7 @@ function move(me, target, dt) {
             stop();
             code[field===editor ? page-2 : 2]=field.value;
             saveCode();
-            say('Saved. Click Run to try it.');
+            say('Saved. Click Run (or Ctrl+Enter) to try it.');
         });
         return field;
     }
@@ -378,16 +430,20 @@ function move(me, target, dt) {
             saveCode();
         }
         banner=el('div',{id:'gh-banner',hidden:'',role:'status'});
+        youMarker=el('div',{id:'you-marker',hidden:'','aria-hidden':'true'},'You');
         overlay=el('div',{id:'target-lines','aria-hidden':'true'});
         freezeResult=el('p');
         freezeScreen=el('section',{id:'bot-freeze',hidden:'',role:'alert'},
-            el('div',{class:'freeze-message'},el('h1',{},'Bot detected!'),freezeResult),
+            el('div',{class:'freeze-message'},el('h1',{},'Bot detected!'),freezeResult,
+                el('p',{class:'freeze-next'},'Nothing is broken. Stay on this page. Your teacher will start Challenge 2 next.')),
             el('aside',{},
                 el('header',{},'Server patch notes'),
                 el('div',{class:'patch-body'},
                     el('h2',{},'Updated movement checks'),
-                    el('p',{},'Fixed a gap in bot detection. Bots could collect orbs with machine-like precision as long as they stayed under the speed limit.'),
-                    el('p',{},'The server now flags automated pickups and freezes the player, even at normal speed.'),
+                    el('p',{},'Your bot never broke the speed limit, so the old server accepted every move.'),
+                    el('p',{},'This patch adds a bot check. The server watches how you move and freezes players who play too perfectly: dead-straight paths, instant turns, always the nearest orb.'),
+                    el('h2',{class:'note'},'About this patch'),
+                    el('p',{},'In this workshop the ban is scripted: you were frozen after 30 auto-looted orbs that your own game reported. It shows what a real patch would do. A real one cannot trust the client, so it has to spot the bot from its movement alone.'),
                     el('h2',{},'Next up · ESP'),
                     el('p',{},'What could the server see if your code only read the game and drew lines on your screen?'))));
         toggle=button('Challenge 1: Auto-loot (F3)',()=>show(true));
@@ -402,15 +458,17 @@ function move(me, target, dt) {
         heading=el('h3');
         task=el('p');
         progress=el('div',{class:'mono'});
+        motionLog=el('pre',{class:'motion-log','aria-live':'off'});
         race=button('Start race',()=>{stop();startRace();},'go');
         quiz=el('div',{},
-            button('x',()=>{ complete(1); say('Correct. x is left/right and y is up/down.','ok'); }),
-            button('y',()=>say('Watch y when you move up and down. Try again.','err')));
+            el('span',{class:'sub'},'Moving up makes y: '),
+            button('smaller',()=>{ complete(1); say('Correct. Screens count y from the top, so up is smaller and down is bigger. You will need this in Part 4.','ok'); }),
+            button('bigger',()=>say('Steer up and watch the y number. Does it grow or shrink?','err')));
         status=el('div',{class:'sub',role:'status'});
         hint=el('div',{class:'tag'});
         editor=codeInput('Student function');
         controls=el('div',{},
-            button('Run',()=>run(),'go'),
+            Object.assign(button('Run',()=>run(),'go'),{title:'Ctrl+Enter'}),
             button('Stop',()=>{ stop(); say('Stopped.'); }),
             button('Reset code',()=>{ stop(); editor.value=code[page-2]=starters[page-2]; saveCode(); say('Code reset.'); }),
             ...[0,1].map(n=>button('Hint '+(n+1),()=>{hint.textContent=hints[page-2][n];})));
@@ -423,9 +481,9 @@ function move(me, target, dt) {
             button('Run bot',()=>run(true,useEdit)),button('Stop',()=>stop()),
             button('Reset edits',()=>{stop(); editEditor.value=code[2]='return msg;';saveCode();})),log);
         next=button('Next step →',()=>showPage(page+1),'go next');
-        const card=el('div',{class:'card'},heading,task,progress,el('div',{},race),quiz,coding,finale,extra,status,hint,next);
+        const card=el('div',{class:'card'},heading,task,progress,motionLog,el('div',{},race),quiz,coding,finale,extra,status,hint,next);
         win=el('section',{id:'authoritylab',hidden:'','aria-label':'Challenge 1'},hd,el('div',{class:'bd'},card));
-        document.body.append(banner,overlay,toggle,win,freezeScreen);
+        document.body.append(banner,youMarker,overlay,toggle,win,freezeScreen);
         for (const event of ['pointermove','pointerdown','pointerup','wheel','keydown','keyup','keypress']) {
             win.addEventListener(event,e=>e.stopPropagation());
         }
@@ -449,7 +507,7 @@ function move(me, target, dt) {
             if (e.code==='Space' && !win.contains(e.target)) override=true;
         },true);
         window.addEventListener('keyup',e=>{if(e.code==='Space')override=false;},true);
-        window.addEventListener('blur',()=>{ point=null; override=false; if (running) fail('Paused. Click Run to resume.'); });
+        window.addEventListener('blur',()=>{ point=null; override=false; if (running) fail('Paused because you left the tab. Click '+(page===4?'Run bot':'Run')+' to resume.'); });
         window.GameNet.onMessage(receive);
         setInterval(tick,50);
     }

@@ -31,15 +31,33 @@ test('Part 3 explains the difference between the orb object and the distance',()
     const run=runner();
     const world={me:{x:0,y:0,score:0},orbs:[{id:7,x:3,y:4,val:1}]};
     function check(body) {
-        const target='function chooseTarget(me, orbs) { const d = distance(me, orbs[0]); '+body+' }';
-        assert.equal(run({kind:'buildLesson',id:1,target,movement:'',moving:false}).kind,'ready');
-        return run({kind:'lesson',id:2,world});
+        const target='function chooseTarget(me, orbs) { let best=null; let bestD=Infinity; '+
+            'for (const o of orbs) { const d0=distance(me,o); if (d0<bestD) { bestD=d0; best=o; } } const d = bestD; '+body+' }';
+        const built=run({kind:'buildLesson',id:1,target,movement:'',moving:false});
+        return built.kind==='error' ? built : run({kind:'lesson',id:2,world});
     }
     assert.match(check('return d;').message,/orb object.*target.x and target.y/);
-    assert.match(check('overlay.lineTo(d.x, d.y); return d;').message,/distance is a number/);
-    const result=check('const orb=orbs[0]; overlay.lineTo(orb.x,orb.y); return orb;');
+    assert.match(check('overlay.lineTo(d.x, d.y); return best;').message,/distance is a number/);
+    const result=check('overlay.lineTo(best.x,best.y); return best;');
     assert.equal(result.error,'');
     assert.deepEqual(result.lines,[{x:3,y:4,color:'green'}]);
+});
+
+
+test('runtime errors get friendly, spell-checked explanations',()=>{
+    const world={me:{x:0,y:0,score:0},orbs:[{id:7,x:3,y:4,val:1}]};
+    function error(body) {
+        const run=runner();
+        const target='function chooseTarget(me, orbs) { let closestOrb = null; '+body+' return closestOrb; }';
+        const built=run({kind:'buildLesson',id:1,target,movement:'',moving:false});
+        return built.kind==='error' ? built.message : run({kind:'lesson',id:2,world}).message;
+    }
+    assert.match(error('for (const orb of orbs) { d = distance(me, orb); }'),/d has not been declared.*const d =/);
+    assert.match(error('for (const orb of orbs) { closetstOrb = orb; }'),/Did you mean closestOrb\?/);
+    assert.match(error('closestOrb = orbs[0]; overlay.lineto(closestOrb.x, closestOrb.y);'),/Did you mean overlay\.lineTo\?/);
+    assert.match(error('let closetOrb = orbs[0]; overlay.lineTo(closestOrb.x, closestOrb.y);'),/look-alike variables, closestOrb and closetOrb/);
+    assert.match(error('const n = 1; n = 2;'),/n is a const/);
+    assert.match(error('overlay.lineTo(1, 2;'),/^Syntax error/);
 });
 
 const targetSource = `function chooseTarget(me,orbs) {
@@ -47,10 +65,24 @@ const targetSource = `function chooseTarget(me,orbs) {
     overlay.lineTo(target.x,target.y,"yellow");
     return target;
 }`;
-const moveSource = `function move(me,target,dt) {
-    const factor=Math.min(1,200*dt/(distance(me,target)||1));
+const moveSource = `function move(me,target,maxStep) {
+    const factor=Math.min(1,maxStep/(distance(me,target)||1));
     return {x:me.x+(target.x-me.x)*factor,y:me.y+(target.y-me.y)*factor};
 }`;
+test('Run tests the functions on fixed cases, so returning the first orb never passes',()=>{
+    const run=runner();
+    const firstOrb='function chooseTarget(me, orbs) { overlay.lineTo(orbs[0].x, orbs[0].y); return orbs[0]; }';
+    const built=run({kind:'buildLesson',id:1,target:firstOrb,movement:'',moving:false});
+    assert.equal(built.kind,'error');
+    assert.match(built.message,/^Test failed: .*closest is \(-30, 40\)/);
+    const noMin=`function move(me, target, maxStep) { const length = distance(me, target);
+        return {x: me.x + (target.x - me.x) * maxStep / length, y: me.y + (target.y - me.y) * maxStep / length}; }`;
+    const moved=run({kind:'buildLesson',id:2,target:targetSource,movement:noMin,moving:true});
+    assert.equal(moved.kind,'error');
+    assert.match(moved.message,/Math\.min/);
+    assert.equal(run({kind:'buildLesson',id:3,target:targetSource,movement:moveSource,moving:true}).kind,'ready');
+});
+
 const flush = ()=>new Promise(resolve=>setImmediate(resolve));
 
 function student(store = new Map(), delayed=false) {
@@ -183,10 +215,10 @@ test('one race unlocks the x/y question and manual steering without requiring a 
     s.click('3');assert.ok(s.panel(3).disabled);
     s.click('Start race');
     await finishRace(s);
-    s.click('2');s.click('y');assert.ok(s.panel(3).disabled);
+    s.click('2');s.click('bigger');assert.ok(s.panel(3).disabled);
     await s.advance();
     assert.equal(s.sent.at(-1).control,'manual');
-    s.click('x');assert.equal(s.panel(3).disabled,false);
+    s.click('smaller');assert.equal(s.panel(3).disabled,false);
     s.click('3');
     assert.equal(s.sent.filter(m=>m.type!=='lab1_update').length,1);
     assert.ok(s.panel(4).disabled);
@@ -207,7 +239,7 @@ test('Race GH again keeps unlocked panels and can be exited directly to saved co
     assert.equal(s.p.lab1.history.length,2);
     s.click('2');
     assert.ok(replay.hidden);
-    s.click('x');s.click('3');s.write(targetSource);
+    s.click('smaller');s.click('3');s.write(targetSource);
     s.click('1');s.click('Race GH again');
     s.snapshot();
     assert.equal(s.panel(3).disabled,false);
@@ -234,8 +266,8 @@ test('same editor runs both functions on the live field, then a server freeze en
     assert.match(s.editor.value,/function move/);
     s.click('Run');await flush();await s.advance();
     assert.ok(s.panel(5).disabled);
-    assert.ok(s.nodes.some(n=>n.textContent?.includes('Replace null on the y line')));
-    const filled=s.editor.value.replace('y: null','y: me.y + step.dy');
+    assert.ok(s.nodes.some(n=>n.textContent?.includes('Replace null on the fraction and y lines')));
+    const filled=s.editor.value.replace('const fraction = null','const fraction = Math.min(1, maxStep / length)').replace('y: null','y: me.y + dy * fraction');
     s.write(filled);
     s.click('3');assert.equal(s.editor.value,targetSource);
     s.click('4');assert.equal(s.editor.value,filled);
@@ -286,7 +318,7 @@ function move(me, target, dt) {
         a.store.set(key,JSON.stringify([targetSource,movement,'return {...msg};']));
         const b=student(a.store);
         b.stage('bot');
-        assert.match(b.editor.value,/stepToward\(me, target\)/);
+        assert.match(b.editor.value,/function move\(me, target, maxStep\)/);
         assert.match(b.editor.value,/y: null/);
         assert.deepEqual(JSON.parse(b.store.get(key)),[targetSource,null,'return {...msg};']);
         b.click('3');assert.equal(b.editor.value,targetSource);

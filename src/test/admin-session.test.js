@@ -72,32 +72,38 @@ test('expired admin login pauses network polling and offers one explicit sign-in
     assert.equal(reloads, 1);
 });
 
-test('default admin password survives restarts; background auth failures never challenge the browser', async t => {
+test('without ADMIN_PASS there is no fixed default; each run prints its own temporary password', async t => {
+    const seen = [];
     for (let restart = 0; restart < 2; restart++) {
         const env = { ...process.env, HOST: '127.0.0.1', PORT: '0' };
         delete env.ADMIN_USER; delete env.ADMIN_PASS;
         const child = spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), env, stdio: ['ignore', 'pipe', 'pipe'] });
         t.after(() => child.kill());
-        const port = await new Promise((resolve, reject) => {
+        const [port, pass] = await new Promise((resolve, reject) => {
             let output = '';
             child.stdout.on('data', data => {
                 output += data;
-                const match = output.match(/Workshop server running at http:\/\/localhost:(\d+)/);
-                if (match) resolve(match[1]);
+                const port = output.match(/Workshop server running at http:\/\/localhost:(\d+)/);
+                const pass = output.match(/Temporary admin password for this run: (\S+)/);
+                if (port && pass) resolve([port[1], pass[1]]);
             });
             child.once('error', reject);
             child.once('exit', code => reject(new Error('Server exited: ' + code)));
         });
+        assert.ok(pass.length >= 12);
+        seen.push(pass);
+        const auth = credentials => ({ headers: { Authorization: 'Basic ' + Buffer.from(credentials).toString('base64') } });
         const base = 'http://127.0.0.1:' + port;
         const denied = await fetch(base + '/api/config');
         assert.equal(denied.status, 401);
         assert.equal(denied.headers.get('www-authenticate'), null);
-        const wrong = await fetch(base + '/api/scoreboard', { headers: { Authorization: 'Basic ' + Buffer.from('admin:wrong').toString('base64') } });
+        const wrong = await fetch(base + '/api/scoreboard', auth('admin:wrong'));
         assert.equal(wrong.status, 401); assert.equal(wrong.headers.get('www-authenticate'), null);
         const page = await fetch(base + '/admin.html');
         assert.equal(page.status, 401); assert.match(page.headers.get('www-authenticate'), /Basic/);
-        const signedIn = await fetch(base + '/api/config', { headers: { Authorization: 'Basic ' + Buffer.from('admin:123456').toString('base64') } });
+        const signedIn = await fetch(base + '/api/config', auth('admin:' + pass));
         assert.equal(signedIn.status, 200);
         child.kill();
     }
+    assert.notEqual(seen[0], seen[1], 'every run gets a new password');
 });

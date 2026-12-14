@@ -1,14 +1,18 @@
 #gh-banner{position:fixed;z-index:90;pointer-events:none;left:50%;top:32%;transform:translate(-50%,-50%);color:#ffdc54;font:bold clamp(64px,12vw,160px)/1 Arial;text-shadow:0 4px 8px #000;-webkit-text-stroke:2px #151515}
+#you-marker:not([hidden]){position:fixed;z-index:89;pointer-events:none;left:50%;top:50%;transform:translate(-50%,-78px);color:#fff;background:#2e7d32;border:1px solid #69f0ae;border-radius:12px;padding:3px 10px;font:bold 14px Arial,sans-serif;box-shadow:0 2px 8px #000a}
+#you-marker:not([hidden])::after{content:'';position:absolute;left:50%;bottom:-7px;margin-left:-6px;border:6px solid transparent;border-bottom:0;border-top-color:#69f0ae}
 #target-lines{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:50}
 #target-lines div{position:absolute;height:2px;transform-origin:0 50%;background:#4cff7a}
 #bot-freeze:not([hidden]){position:fixed;inset:0;z-index:100;display:grid;grid-template-columns:1fr min(370px,36vw);align-items:center;gap:24px;padding:4vh 3vw;background:#07090dbd;color:#eee;font:14px/1.5 Arial,sans-serif;overflow:auto;touch-action:pan-y}
-#bot-freeze .freeze-message{text-align:center;text-shadow:0 2px 8px #000}
+#bot-freeze .freeze-message{text-align:center;text-shadow:0 2px 8px #000;align-self:start;margin-top:6vh}
+#bot-freeze .freeze-message p.freeze-next{font-size:clamp(13px,1.2vw,16px);color:#bbb}
 #bot-freeze h1{font-size:clamp(34px,5vw,76px);line-height:1.1;margin:0;color:#ff7676}
 #bot-freeze .freeze-message p{font-size:clamp(15px,1.5vw,21px);margin:12px 0}
 #bot-freeze aside{background:#161616;border:1px solid #444;border-radius:10px;overflow:hidden;box-shadow:0 6px 24px #0008}
 #bot-freeze header{font-weight:bold;background:#252525;border-bottom:1px solid #444;padding:12px 16px}
 #bot-freeze .patch-body{padding:16px}
 #bot-freeze h2{color:#69f0ae;font-size:15px;margin:0 0 6px}
+#bot-freeze h2.note{color:#90caf9;border-top:1px solid #444;padding-top:14px;margin-top:16px}
 #bot-freeze h2:last-of-type{border-top:1px solid #444;padding-top:14px;margin-top:16px;color:#ffd740}
 #bot-freeze .patch-body p{margin:6px 0 0}
 @media(max-width:740px){#bot-freeze:not([hidden]){grid-template-columns:1fr;align-content:safe center;justify-items:center}#bot-freeze aside{max-width:400px}}
@@ -38,3 +42,4 @@
 #authoritylab pre,#authoritylab .mono{font:11.5px/1.5 monospace;margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere}
 #authoritylab .coding{display:flex;flex-direction:column;flex:1 0 240px;gap:6px}
 #authoritylab textarea{background:#0d0d0d;color:#e0e0e0;border:1px solid #444;border-radius:6px;padding:6px;font:12px/1.45 monospace;width:100%;box-sizing:border-box;flex:1 0 200px;min-height:170px;resize:none;white-space:pre;overflow:auto;tab-size:2}
+#authoritylab pre.motion-log{background:#0d0d0d;border:1px solid #333;border-radius:6px;padding:6px 8px;margin:6px 0;white-space:pre;overflow-x:auto;color:#9be9bd;font:11.5px/1.5 monospace}

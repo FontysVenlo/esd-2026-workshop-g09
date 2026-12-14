@@ -55,10 +55,10 @@
         <details><summary>Recent game events</summary><pre id="lab1Events" style="white-space:pre-wrap;max-height:230px;overflow:auto"></pre></details>
         <details><summary>Teacher guide and answers</summary>
             <p>1. Finish one race against GH to unlock Part 2. Winning is optional, and students can race again.</p>
-            <p>2. Collect orbs freely. Horizontal movement changes x. Vertical movement changes y.</p>
+            <p>2. Collect orbs freely and read the update log: maxStep = speed × time. Moving up makes y smaller: screens count y from the top.</p>
             <p>3. Choose the closest orb and draw a coloured line to it.</p>
-            <p>4. Move one step toward the chosen orb. A pickup unlocks Part 5.</p>
-            <p>5. Both functions run together. The freeze is a scripted teaching moment. Ask how reading and drawing could affect gameplay without moving the player.</p>
+            <p>4. Move one step toward the chosen orb within the speed limit: <code>fraction = Math.min(1, maxStep / length)</code> and <code>y: me.y + dy * fraction</code>. A pickup unlocks Part 5.</p>
+            <p>5. Both functions run together. The freeze is scripted, and the patch note tells students so: it shows what a real behaviour-based patch would do. Ask how reading and drawing could affect gameplay without moving the player.</p>
         </details>
     </div>
 

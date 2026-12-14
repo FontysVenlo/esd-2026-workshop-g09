@@ -68,6 +68,7 @@
     }
 
     const MODULE_NAME = 'workshop-game';
+    const SCAN_START = 'Eat an orb first (a score of 0 matches almost everything). Type the score shown at the top of the screen, then press Enter or First scan.';
     const MODULE_SIZE = 0x4000;
     const HEAP_SIZE = 0x40000;
     const PLAYER_SIZE = 0x40;
@@ -580,7 +581,7 @@ for (let i = 0; i < count; i++) {
 #rank-board th,#rank-board small{color:#bbb;font-size:12px}
 #rank-board .self{background:#203b29;color:#82eda8;font-weight:bold}
 #cheatlab-btn{position:fixed;left:14px;bottom:14px;z-index:60;background:#1e1e1e;color:#fff;border:1px solid #4CAF50;border-radius:8px;padding:8px 14px;font:bold 14px Arial,sans-serif;cursor:pointer}
-#cheatlab{position:fixed;top:60px;left:20px;width:min(540px,95vw);height:min(680px,88vh);min-width:340px;min-height:260px;max-width:98vw;max-height:96vh;resize:both;overflow:hidden;display:flex;flex-direction:column;z-index:60;background:#161616f2;color:#eee;border:1px solid #333;border-radius:10px;font:13px Arial,sans-serif;box-shadow:0 6px 24px #0008}
+#cheatlab{position:fixed;top:60px;left:20px;width:min(540px,95vw);height:auto;min-width:340px;min-height:160px;max-width:98vw;max-height:88vh;resize:both;overflow:hidden;display:flex;flex-direction:column;z-index:60;background:#161616f2;color:#eee;border:1px solid #333;border-radius:10px;font:13px Arial,sans-serif;box-shadow:0 6px 24px #0008}
 #cheatlab .hd{flex:0 0 auto;display:flex;justify-content:space-between;align-items:center;padding:8px 12px;background:#222;border-radius:10px 10px 0 0;cursor:move;user-select:none;position:sticky;top:0;z-index:2}
 #cheatlab .hd b{font-size:14px}
 #cheatlab .sub{color:#9e9e9e;font-size:12px}
@@ -687,16 +688,17 @@ for (let i = 0; i < count; i++) {
 
         // ---------- Step 1 ----------
         const dumpOut = el('pre', { style: 'display:none' });
+        const attachBtn = el('button', { class: 'go', onclick: () => { try { attach(MODULE_NAME); } catch (e) { /* noop */ } } }, '① Attach to workshop-game');
+        const dumpBtn = el('button', { onclick: () => runDumper() }, '② Run dumper');
         const c1 = el('div', { class: 'card' },
             el('h3', {}, el('span', {}, '1 · Attach and dump offsets'), el('span', { id: 'cl-s1' })),
-            el('p', {}, 'A cheat first gets access to the game\'s memory, then grabs the offsets a dumper found.'),
-            el('button', { onclick: () => { try { attach(MODULE_NAME); } catch (e) { /* noop */ } } }, 'Attach to workshop-game'),
-            el('button', { class: 'go', onclick: runDumper }, 'Run dumper'),
+            el('p', {}, 'A cheat first gets access to the game\'s memory, then grabs the offsets a dumper found. Click the buttons in order.'),
+            attachBtn, dumpBtn,
             dumpOut);
 
         // ---------- Step 2 ----------
         const scanVal = el('input', { type: 'number', style: 'width:90px', placeholder: 'value' });
-        const scanInfo = el('div', { class: 'sub' }, 'Type your current score, then First scan.');
+        const scanInfo = el('div', { class: 'sub' }, SCAN_START);
         const results = el('div', { class: 'mono res' });
         const viewer = el('pre', { style: 'display:none' });
         const conIn = el('input', { style: 'width:100%;box-sizing:border-box', placeholder: 'hex(0x40001234 - me)' });
@@ -705,6 +707,8 @@ for (let i = 0; i < count; i++) {
         const ansMsg = el('span', {});
         const hint2 = el('div', { class: 'hint' });
         let hits = null;
+        scanVal.addEventListener('keydown', e => { if (e.key === 'Enter') doScan(!hits); });
+        ansIn.addEventListener('keydown', e => { if (e.key === 'Enter') checkAnswer(); });
 
         const c2 = el('div', { class: 'card' },
             el('h3', {}, el('span', {}, '2 · Find OFF_SCORE yourself'), el('span', { id: 'cl-s2' })),
@@ -971,6 +975,9 @@ for (let i = 0; i < count; i++) {
         }
 
         ui.refreshHeader = () => {
+            attachBtn.textContent = attached ? '✓ Attached to workshop-game' : '① Attach to workshop-game';
+            attachBtn.className = attached ? '' : 'go';
+            dumpBtn.className = attached ? 'go' : '';
             status.textContent = attached
                 ? `attached · base ${hex(mem.moduleBase)} · v${mem.version}`
                 : 'not attached';
@@ -993,7 +1000,7 @@ for (let i = 0; i < count; i++) {
         function toggleBig() {
             big = !big;
             win.style.width = big ? 'min(1000px, 96vw)' : 'min(540px, 95vw)';
-            win.style.height = big ? '90vh' : 'min(680px, 88vh)';
+            win.style.height = big ? '90vh' : 'auto';
             fitPanel();
         }
         function fitPanel() {
@@ -1019,7 +1026,7 @@ for (let i = 0; i < count; i++) {
             hits = null;
             scanVal.value = ansIn.value = conIn.value = '';
             results.textContent = hint2.textContent = ansMsg.textContent = '';
-            scanInfo.textContent = 'Type your current score, then First scan.';
+            scanInfo.textContent = SCAN_START;
             dumpOut.style.display = viewer.style.display = conOut.style.display = 'none';
             showStep(1);
             ui.refreshHeader();
