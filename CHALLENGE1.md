@@ -5,10 +5,6 @@ WebAssembly engine (about 10 MB instead of 38 MB); it is regenerated only when
 its source changes. `npm test` prepares the same asset before running tests.
 No Godot re-export is needed. The generated gzip is ignored by Git.
 
-Open `/admin.html`. Default login: `admin` / `123456`. It stays the same across server restarts.
-`ADMIN_USER` and `ADMIN_PASS` can override these defaults. Use HOST=127.0.0.1 for a
-local rehearsal. Use the existing HTTPS deployment for classroom access.
-
 ## Lecturer sequence
 
 Open the scoreboard in Projector mode and choose **Start game with automated GH**
