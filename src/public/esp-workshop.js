@@ -6,7 +6,8 @@
     const size = 160;
     const world = {width:4000,height:4000};
     const math = {round:n=>Math.round(n),abs:n=>Math.abs(n),sqrt:n=>number(Math.sqrt(n)),
-        hypot:(a,b)=>Math.hypot(a,b),min:(a,b)=>Math.min(a,b),max:(a,b)=>Math.max(a,b)};
+        hypot:(a,b)=>Math.hypot(a,b),min:(a,b)=>Math.min(a,b),max:(a,b)=>Math.max(a,b),
+        pow:(a,b)=>number(Math.pow(a,b)),sign:n=>Math.sign(n),floor:n=>Math.floor(n),ceil:n=>Math.ceil(n)};
     for (const [name,fn] of Object.entries(math)) math['Math.'+name]=fn;
 
     const rewards=root.EspRewards;
@@ -79,9 +80,52 @@
         const code=body.replace(/\/\/[^\n]*/g,'').trim();
         if (!code || code.includes('___')) throw Error('Finish the function before you run it.');
         const tokens=code.replace(/^[ \t]+/gm,'').match(/return\s*\{[^{}]*\}|if\s*\([^{};\n]*\)(?=\s*\{)|\belse\b|[{}]|[^{};\n]+/g)
-            ?.map(t=>t.trim()).filter(Boolean) || [];
+            ?.map(t=>t.trim()).filter(Boolean)
+            // "} else if (…) {" arrives as one piece: split off the else.
+            .flatMap(t=>{ const m=/^else\b\s*(\S[\s\S]*)$/.exec(t); return m ? ['else', m[1]] : [t]; }) || [];
         if (tokens.length>64) throw Error('Use fewer than 64 statements and braces.');
         let index=0;
+        // A braceless branch holds one statement on the same line: if (a) return "x";
+        const INLINE_IF=/^if\s*\((.+)\)\s*((?:return\b|let\b|const\b|[A-Za-z]\w*\s*=(?!=))[\s\S]*)$/;
+        function ifStep(cond, depth, inline) {
+            if (depth>5) throw Error('Use at most five nested branches.');
+            const test=compile(cond,math);
+            const yes=inline!==undefined ? statement(inline, depth+1) : block(depth+1);
+            let no;
+            if (tokens[index]==='else') {
+                index++;
+                const next=tokens[index] || '';
+                const braced=/^if\s*\((.+)\)$/.exec(next), inlineIf=INLINE_IF.exec(next);
+                if (braced) { index++; no=ifStep(braced[1], depth+1); }          // else if (…) { … }
+                else if (inlineIf) { index++; no=ifStep(inlineIf[1], depth+1, inlineIf[2]); }
+                else if (next && next!=='{') { index++; no=statement(next, depth+1); }  // else return …;
+                else no=block(depth+1);
+            }
+            return (env,vars)=>test(env)?yes(env,vars):no?.(env,vars);
+        }
+        function statement(line, depth) {
+            const inlineIf=INLINE_IF.exec(line);
+            if (inlineIf) return ifStep(inlineIf[1], depth, inlineIf[2]);
+            const ret=/^return\s+([\s\S]+)$/.exec(line);
+            if (ret) {
+                const out=map ? coordinates(ret[1].replace(/\s+/g,' ')) : compile(ret[1],math);
+                return env=>({value:out(env)});
+            }
+            if (/^(if|else)\b/.test(line)) throw Error('Put the code of each if/else in braces { … }, or keep one statement on the same line: if (a > b) return "green";');
+            if (/^(for|while|function|var)\b/.test(line)) throw Error(line.match(/^\w+/)[0]+' isn’t supported here. Use let, const, if/else and return.');
+            const set=/^(?:(let|const)\s+)?([A-Za-z]\w*)\s*=(?!=)\s*(.+)$/.exec(line);
+            if (!set) throw Error('Use let, const, an if/else block, or return. Put each statement on its own line.');
+            const [,kind,key,expr]=set;
+            const read=compile(expr,math);
+            return (env,vars)=>{
+                if (kind) {
+                    if (Object.hasOwn(env,key)) throw Error(key+' is already defined.');
+                    if (vars.size>=8) throw Error('Use at most eight local variables.');
+                    vars.set(key,kind);
+                } else if (vars.get(key)!=='let') throw Error('Declare '+key+' with let before assigning it.');
+                env[key]=read(env);
+            };
+        }
         function block(depth) {
             if (depth>5) throw Error('Use at most five nested branches.');
             if (depth && tokens[index++]!=='{') throw Error('Wrap each branch in braces.');
@@ -89,32 +133,7 @@
             while (index<tokens.length && tokens[index]!=='}') {
                 const line=tokens[index++];
                 const branch=/^if\s*\((.+)\)$/.exec(line);
-                if (branch) {
-                    const test=compile(branch[1],math);
-                    const yes=block(depth+1);
-                    let no;
-                    if (tokens[index]==='else') { index++; no=block(depth+1); }
-                    steps.push((env,vars)=>test(env)?yes(env,vars):no?.(env,vars));
-                    continue;
-                }
-                const ret=/^return\s+([\s\S]+)$/.exec(line);
-                if (ret) {
-                    const out=map ? coordinates(ret[1].replace(/\s+/g,' ')) : compile(ret[1],math);
-                    steps.push(env=>({value:out(env)}));
-                    continue;
-                }
-                const set=/^(?:(let|const)\s+)?([A-Za-z]\w*)\s*=(?!=)\s*(.+)$/.exec(line);
-                if (!set) throw Error('Use let, const, an if/else block, or return. Put each statement on its own line.');
-                const [,kind,key,expr]=set;
-                const read=compile(expr,math);
-                steps.push((env,vars)=>{
-                    if (kind) {
-                        if (Object.hasOwn(env,key)) throw Error(key+' is already defined.');
-                        if (vars.size>=8) throw Error('Use at most eight local variables.');
-                        vars.set(key,kind);
-                    } else if (vars.get(key)!=='let') throw Error('Declare '+key+' with let before assigning it.');
-                    env[key]=read(env);
-                });
+                steps.push(branch ? ifStep(branch[1], depth) : statement(line, depth));
             }
             if (depth && tokens[index++]!=='}') throw Error('Missing closing brace.');
             return (env,vars)=>{
@@ -304,9 +323,17 @@
             api.append(button(key,()=>look(key)));
         }
         const reference=el('details',{},el('summary',{},'API & live values'),
-            el('pre',{},'player, me     x · y · score · code\nme.lastKiller  { code } or null\nworld          width · height · highScore\nMath           abs, round, hypot, sqrt, min, max\nUse const, let, if/else with braces, and return.'),
+            el('pre',{},'player, me     x · y · score · code\nme.lastKiller  { code } or null\nworld          width · height · highScore'),
             api,el('div',{class:'console'},inspect,button('Inspect',()=>look(inspect.value))),result,secret);
         reference.addEventListener('toggle',()=>{ if (reference.open) watch(); });
+        // The bonus editor runs a small, safe subset of JavaScript, not real JavaScript.
+        const syntax=el('details',{},el('summary',{},'What you can write'),
+            el('pre',{},'✓ const / let (up to 8)   if / else if / else   return\n'+
+                '✓ + - * / % **   === !== < > <= >=   && || !   a ? b : c\n'+
+                '✓ Math.round abs sqrt hypot min max pow sign floor ceil\n'+
+                '   (Math. is optional: abs(x) works too)\n'+
+                '✗ loops (for, while), var, arrays, `template` strings,\n'+
+                '   .method() calls and your own functions'));
         const panel=el('div',{class:'esp-tools'});
         const message=el('div',{'aria-live':'polite'});
         const editor=el('textarea',{spellcheck:'false',maxlength:900,'aria-label':'Function body'});
@@ -368,7 +395,7 @@
             }
             panel.replaceChildren(el('div',{class:'level-nav'},button('‹ Back',()=>index?task(index-1):home()),
                 button('Play',()=>{home();play(true);})),title,
-                el('p',{},level.goal), code, actions,message,hint,reference);
+                el('p',{},level.goal), code, actions,message,hint,syntax,reference);
             controls();
             if (effects[index]) success();
             else { message.className='sub'; message.textContent='Unlock '+perks(index+1); }

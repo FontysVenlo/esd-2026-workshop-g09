@@ -285,9 +285,9 @@ test('same editor runs both functions on the live field, then a server freeze en
     assert.equal(panel.hidden,true);
     assert.ok(s.nodes.some(n=>n.children.includes('Bot detected!')));
     assert.ok(s.nodes.some(n=>n.children.includes('Server patch notes')));
+    assert.ok(s.nodes.some(n=>n.children.includes('Updated bot detection')));
     assert.ok(s.nodes.some(n=>n.textContent?.includes('30 auto-looted orbs')));
     assert.equal(s.lines.children.length,0);
-    assert.ok(s.nodes.some(n=>n.children.some(text=>typeof text==='string' && text.includes('ESP'))));
     const count=s.sent.length;await s.advance(3);assert.equal(s.sent.length,count);
     s.p.frozen=false;s.p.frozenReason=null;s.snapshot();
     assert.equal(freeze.hidden,true);

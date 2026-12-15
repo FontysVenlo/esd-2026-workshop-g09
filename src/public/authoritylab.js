@@ -457,18 +457,18 @@ function move(me, target) {
         overlay=el('div',{id:'target-lines','aria-hidden':'true'});
         freezeResult=el('p');
         freezeScreen=el('section',{id:'bot-freeze',hidden:'',role:'alert'},
-            el('div',{class:'freeze-message'},el('h1',{},'Bot detected!'),freezeResult,
-                el('p',{class:'freeze-next'},'Nothing is broken. Stay on this page. Your teacher will start Challenge 2 next.')),
+            el('div',{class:'freeze-message'},el('h1',{},'Bot detected!'),freezeResult),
             el('aside',{},
                 el('header',{},'Server patch notes'),
                 el('div',{class:'patch-body'},
-                    el('h2',{},'Updated movement checks'),
-                    el('p',{},'Your bot never broke the speed limit, so the old server accepted every move.'),
-                    el('p',{},'This patch adds a bot check. The server watches how you move and freezes players who play too perfectly: dead-straight paths, instant turns, always the nearest orb.'),
-                    el('h2',{class:'note'},'About this patch'),
-                    el('p',{},'In this workshop the ban is scripted: you were frozen after 30 auto-looted orbs that your own game reported. It shows what a real patch would do. A real one cannot trust the client, so it has to spot the bot from its movement alone.'),
-                    el('h2',{},'Next up · ESP'),
-                    el('p',{},'What could the server see if your code only read the game and drew lines on your screen?'))));
+                    el('p',{class:'patch-version'},'Patch 0.2.5'),
+                    el('h2',{class:'patch-headline'},'Updated bot detection'),
+                    el('ul',{},
+                        el('li',{},'Improved detection of automated movement and looting patterns'),
+                        el('li',{},'Accounts flagged for automated play are frozen pending review'),
+                        el('li',{},'Fixed orbs occasionally respawning inside players'),
+                        el('li',{},'Minor server performance improvements')),
+                    el('p',{class:'patch-sim'},'Workshop simulation: triggered after 30 auto-looted orbs.'))));
         toggle=button('Challenge 1: Auto-loot (F3)',()=>show(true));
         toggle.id='authoritylab-btn'; toggle.hidden=true;
         steps=el('div',{class:'steps'});
@@ -495,7 +495,12 @@ function move(me, target) {
             button('Stop',()=>{ stop(); say('Stopped.'); }),
             button('Reset code',()=>{ stop(); editor.value=code[page-2]=starters[page-2]; saveCode(); say('Code reset.'); }),
             ...[0,1].map(n=>button('Hint '+(n+1),()=>{hint.textContent=hints[page-2][n];})));
-        coding=el('div',{class:'coding'},editor,controls);
+        const syntax=el('details',{class:'syntax'},el('summary',{},'What you can use'),
+            el('pre',{},'Full JavaScript: const/let, if/else, for/while, functions, Math…\n'+
+                'distance(a, b)            straight-line distance\n'+
+                'overlay.lineTo(x, y, c)   draw a line from you to (x, y)\n'+
+                'Run: Ctrl+Enter · no internet · loops that never end time out'));
+        coding=el('div',{class:'coding'},editor,controls,syntax);
         finale=el('div',{},button('Run bot',()=>run(),'go'),button('Stop',()=>{stop(); say('Mouse control restored.');}));
         editEditor=codeInput('Outgoing message edits'); editEditor.value=code[2];
         log=el('pre');

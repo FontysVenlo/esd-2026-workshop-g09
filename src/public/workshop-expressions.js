@@ -4,9 +4,9 @@
 (function (root) {
     'use strict';
     const precedence = new Map([
-        ['&&',1],
-        ['==',2], ['!=',2], ['<',2], ['>',2], ['<=',2], ['>=',2],
-        ['+',3], ['-',3], ['*',4], ['/',4], ['%',4]
+        ['||',1], ['&&',2],
+        ['==',3], ['!=',3], ['<',3], ['>',3], ['<=',3], ['>=',3],
+        ['+',4], ['-',4], ['*',5], ['/',5], ['%',5], ['**',6]
     ]);
     function number(value) {
         if (!Number.isFinite(value)) throw Error('Expected a finite number. Check your fields and divisor.');
@@ -30,6 +30,7 @@
             case '*': return number(a * b);
             case '/': return number(a / b);
             case '%': return number(a % b);
+            case '**': return number(a ** b);
             case '<': return a < b;
             case '>': return a > b;
             case '<=': return a <= b;
@@ -39,7 +40,9 @@
     function compile(source, functions = {}) {
         if (!source.trim()) throw Error('Enter a field or an expression.');
         if (source.length > 160) throw Error('Keep each expression under 161 characters.');
-        const lexer = /\s*(0[xX][\da-fA-F]+|\d+(?:\.\d+)?|"[^"\r\n]*"|'[^'\r\n]*'|[a-zA-Z_]\w*(?:\[\d{1,3}\])?(?:\??\.\w+)*|===?|!==?|&&|<=|>=|[-+*/%(),?:<>!])/y;
+        if (source.includes('`')) throw Error('Template strings (`…`) aren’t supported here. Join text with +, for example "#" + player.code.');
+        if (/(^|[^\w\]])\s*\[/.test(source)) throw Error('Arrays and [ ] aren’t supported here. Use the fields from the API list.');
+        const lexer = /\s*(0[xX][\da-fA-F]+|\d+(?:\.\d+)?|"[^"\r\n]*"|'[^'\r\n]*'|[a-zA-Z_]\w*(?:\[\d{1,3}\])?(?:\??\.\w+)*|===?|!==?|&&|\|\||\*\*|<=|>=|[-+*/%(),?:<>!])/y;
         const tokens = [];
         source = source.trim();
         while (lexer.lastIndex < source.length) {
@@ -82,7 +85,9 @@
             let left = atom();
             while (precedence.get(tokens[i]) >= min) {
                 const op = tokens[i++], a = left, b = expression(precedence.get(op) + 1);
-                left = op==='&&' ? env => a(env) && b(env) : env => binary(a(env), op, b(env));
+                left = op==='&&' ? env => a(env) && b(env)
+                     : op==='||' ? env => a(env) || b(env)
+                     : env => binary(a(env), op, b(env));
             }
             if (min === 0 && take('?')) {
                 const test = left, yes = expression();
