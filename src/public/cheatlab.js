@@ -768,9 +768,6 @@ for (let i = 0; i < count; i++) {
                     ? el('span', { class: 'tag' }, ascii) : ascii);
                 viewer.append(line);
             }
-            const rowStart = addr & ~0x7;
-            viewer.append(el('div', { class: 'tag', style: 'margin-top:4px' },
-                `Green = ${hex(addr)}` + (addr !== rowStart ? `  (row ${hex(rowStart)} + ${addr - rowStart}) — use this address, not the row` : '')));
         }
 
         conIn.addEventListener('keydown', e => {
